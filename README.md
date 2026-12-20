@@ -21,11 +21,17 @@ Bez siete použije cache a potom vstavanú kópiu v `app/src/main/assets/`.
 
 ## Poznámky k zostaveniu
 - Gradle Wrapper (8.7) je súčasťou projektu: `./gradlew assembleDebug`, testy `./gradlew testDebugUnitTest`.
-- CI spúšťa testy naplno; ak padnú, workflow zlyhá a nahrá report (`test-reports`).
+- Workflow `build-apk.yml` je v tvojej verzii (systémový `gradle`, testy s `continue-on-error`).
 - OCR používa balík `com.google.mlkit:text-recognition` (model je zabalený v APK, nesťahuje sa cez Play Services).
   Over na zariadení v lietadlovom režime.
 
 ## Použitie
-1. *Vybrať priečinok* – napr. `Dokumenty/Doklady` (nie koreň úložiska ani Download – Android ich cez SAF blokuje).
-2. Dokumenty vlož do podpriečinka `Inbox`.
-3. *Skenovať Inbox* → skontroluj návrhy → *Potvrdiť* / *Upraviť* / *Preskočiť*.
+1. *Vybrať cieľový priečinok* – napr. `Dokumenty/Doklady` (nie koreň úložiska ani Download – Android ich cez SAF blokuje).
+2. *Pridať dokument* – vyber PDF alebo fotku (aj viac naraz). Aplikácia nič nehľadá sama.
+   Dokument môžeš aj zdieľať z inej aplikácie (Zdieľať → Triedič dokumentov).
+3. Skontroluj návrh (kategória, priečinok, názov, väzby) → *Uložiť* / *Upraviť* / *Zahodiť*.
+4. Záložka **Súbory**: prehliadaj priečinky v cieľovom priečinku (omrvinková navigácia, tlačidlo Späť),
+   otvor súbor v externej aplikácii alebo ho zdieľaj. Vyhľadávanie hľadá v aktuálnom priečinku a podpriečinkoch
+   podľa názvu aj podľa údajov, ktoré si aplikácia zapamätala (kategória, IČO, variabilný symbol, číslo zmluvy),
+   bez ohľadu na diakritiku a veľkosť písmen.
+5. V nastaveniach vypneš/zapneš mazanie originálu po úspešnom uložení (ak ho zdroj nedovolí zmazať, ostane).
