@@ -46,9 +46,18 @@ object FilenameRenderer {
     private fun segment(template: String, ctx: Map<String, String>) =
         sanitize(placeholder.replace(template) { ctx[it.groupValues[1]].orEmpty() })
 
+    private fun sanitizeFolder(s: String): String =
+        forbidden.replace(slashes.replace(s, "-"), "")
+            .let { FolderNames.prettify(it) }
+            .trim('.', ' ')
+            .take(100)
+
+    /** Priečinky bez číslovania; podčiarkovníky sa zmenia na medzery ("Danovy_urad" -> "Danovy urad"). */
     fun renderFolder(template: String, ctx: Map<String, String>): String =
-        template.split('/').map { segment(it, ctx) }
-            .filter { it.isNotEmpty() && it != ".." }
+        template.split('/')
+            .map { FolderNames.stripNumbering(it) }
+            .map { seg -> sanitizeFolder(placeholder.replace(seg) { ctx[it.groupValues[1]].orEmpty() }) }
+            .filter { it.isNotEmpty() && it != ".." && it != "." }
             .joinToString("/")
 
     fun renderFileName(template: String, ctx: Map<String, String>, extension: String): String {

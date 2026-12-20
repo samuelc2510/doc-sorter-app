@@ -1,19 +1,45 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Dokument padá do priečinka a je vybavený (zelená fajka): "tri dokumenty -> správny priečinok" -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path android:fillColor="#FFFFFF" android:pathData="M36,24 L62,24 L74,36 L74,84 L36,84 Z" />
-    <path android:fillColor="#CFD8DC" android:pathData="M62,24 L62,36 L74,36 Z" />
-    <path android:fillColor="#90A4AE" android:pathData="M42,46 h26 v3 h-26 z" />
-    <path android:fillColor="#90A4AE" android:pathData="M42,54 h26 v3 h-26 z" />
-    <path android:fillColor="#90A4AE" android:pathData="M42,62 h18 v3 h-18 z" />
-    <path android:fillColor="#43A047" android:pathData="M81,76 a13,13 0 1,1 -26,0 a13,13 0 1,1 26,0 z" />
+    <!-- zadná strana priečinka so záložkou -->
     <path
-        android:pathData="M61,76 L66,81 L75,70"
+        android:fillColor="#FFCC80"
+        android:pathData="M31,46 L31,41 Q31,38 34,38 L43,38 L47,43 L74,43 Q77,43 77,46 L77,72 Q77,75 74,75 L34,75 Q31,75 31,72 Z" />
+    <!-- dokument -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M40,30 L58,30 L65,37 L65,60 L40,60 Z" />
+    <path
+        android:fillColor="#FFCC80"
+        android:pathData="M58,30 L58,37 L65,37 Z" />
+    <path
+        android:fillColor="#FFB74D"
+        android:pathData="M44,35 h14 v2.2 h-14 z" />
+    <path
+        android:fillColor="#FFB74D"
+        android:pathData="M44,40 h14 v2.2 h-14 z" />
+    <path
+        android:fillColor="#FFB74D"
+        android:pathData="M44,44.5 h9 v2.2 h-9 z" />
+    <!-- predná strana priečinka -->
+    <path
+        android:fillColor="#FFF3E0"
+        android:pathData="M31,52 Q31,49 34,49 L74,49 Q77,49 77,52 L77,72 Q77,75 74,75 L34,75 Q31,75 31,72 Z" />
+    <!-- fajka -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M78,68 a10,10 0 1,1 -20,0 a10,10 0 1,1 20,0 z" />
+    <path
+        android:fillColor="#2E9B4F"
+        android:pathData="M76.2,68 a8.2,8.2 0 1,1 -16.4,0 a8.2,8.2 0 1,1 16.4,0 z" />
+    <path
+        android:pathData="M64,68.3 L67,71.3 L72.2,65"
         android:strokeColor="#FFFFFF"
-        android:strokeWidth="3.5"
+        android:strokeWidth="2.4"
         android:strokeLineCap="round"
         android:strokeLineJoin="round" />
 </vector>

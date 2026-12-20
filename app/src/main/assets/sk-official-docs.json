@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "locale": "sk-SK",
   "updated_at": "2026-12-19",
-  "default_folder": "Dokumenty/00_Nezaradene",
+  "default_folder": "Dokumenty/Nezaradene",
   "normalization": {
     "lowercase": true,
     "strip_diacritics": true,
@@ -25,7 +25,7 @@
       "category": "Financie",
       "subcategory": "Faktúry a daňové doklady",
       "belongs_to": ["dodavatel", "obchodny_pripad", "uctovne_obdobie"],
-      "target_folder": "Dokumenty/01_Financie/Faktury/{year}/{issuer}",
+      "target_folder": "Dokumenty/Financie/Faktury/{year}/{issuer}",
       "priority": 100,
       "match": {
         "any_keywords": ["faktura", "danovy doklad", "sadzba dph", "zaklad dane", "datum dodania"],
@@ -39,7 +39,7 @@
       "category": "Financie",
       "subcategory": "Zálohové faktúry a proformy",
       "belongs_to": ["dodavatel", "obchodny_pripad"],
-      "target_folder": "Dokumenty/01_Financie/Zalohove_faktury/{year}",
+      "target_folder": "Dokumenty/Financie/Zalohove faktury/{year}",
       "priority": 105,
       "match": {
         "any_keywords": ["zalohova faktura", "proforma", "preddavkova faktura", "neuctovny doklad"],
@@ -52,7 +52,7 @@
       "category": "Financie",
       "subcategory": "Bankové výpisy a potvrdenia",
       "belongs_to": ["bankovy_ucet", "uctovne_obdobie"],
-      "target_folder": "Dokumenty/01_Financie/Banka/{year}",
+      "target_folder": "Dokumenty/Financie/Banka/{year}",
       "priority": 95,
       "match": {
         "any_keywords": ["vypis z uctu", "pociatocny zostatok", "konecny zostatok", "potvrdenie o realizacii platby", "sepa platba"],
@@ -65,7 +65,7 @@
       "category": "Dane a odvody",
       "subcategory": "Daňové priznania a komunikácia s DÚ",
       "belongs_to": ["danovy_urad", "danove_obdobie"],
-      "target_folder": "Dokumenty/02_Dane_a_odvody/Danovy_urad/{year}",
+      "target_folder": "Dokumenty/Dane a odvody/Danovy urad/{year}",
       "priority": 98,
       "match": {
         "any_keywords": ["financna sprava", "danovy urad", "danove priznanie", "dan z prijmov", "potvrdenie o podani", "e-kasa"],
@@ -78,7 +78,7 @@
       "category": "Úrady a štát",
       "subcategory": "Rozhodnutia, výzvy a upovedomenia",
       "belongs_to": ["urad", "spisova_znacka"],
-      "target_folder": "Dokumenty/03_Urady/Rozhodnutia/{year}",
+      "target_folder": "Dokumenty/Urady/Rozhodnutia/{year}",
       "priority": 92,
       "match": {
         "any_keywords": ["rozhodnutie", "upovedomenie", "vyzva na odstranenie", "odvolanie", "poucenie o opravnom prostriedku", "pravoplatnost"],
@@ -91,7 +91,7 @@
       "category": "Úrady a štát",
       "subcategory": "Súdy, platobné rozkazy a exekúcie",
       "belongs_to": ["sud_exekutor", "spisova_znacka"],
-      "target_folder": "Dokumenty/03_Urady/Sudy_a_exekucie/{year}",
+      "target_folder": "Dokumenty/Urady/Sudy a exekucie/{year}",
       "priority": 110,
       "match": {
         "any_keywords": ["platobny rozkaz", "exekucne konanie", "upovedomenie o zacati exekucie", "okresny sud", "krajsky sud", "uznesenie", "exekucny prikaz", "exekutorsky urad", "exekutor", "poverenie na vykonanie exekucie"],
@@ -104,7 +104,7 @@
       "category": "Osobné doklady",
       "subcategory": "Identifikačné doklady a osvedčenia",
       "belongs_to": ["osoba"],
-      "target_folder": "Dokumenty/04_Osobne_doklady/Identita",
+      "target_folder": "Dokumenty/Osobne doklady/Identita",
       "priority": 100,
       "match": {
         "any_keywords": ["obciansky preukaz", "cestovny pas", "vodicsky preukaz", "rodny list", "sobasny list", "vypis z registra trestov"],
@@ -117,7 +117,7 @@
       "category": "Práca a príjem",
       "subcategory": "Pracovné zmluvy, dohody a dodatky",
       "belongs_to": ["zamestnavatel", "cislo_zmluvy"],
-      "target_folder": "Dokumenty/05_Praca/Zmluvy/{issuer}",
+      "target_folder": "Dokumenty/Praca/Zmluvy/{issuer}",
       "priority": 95,
       "match": {
         "any_keywords": ["pracovna zmluva", "dohoda o vykonani prace", "dohoda o pracovnej cinnosti", "dohoda o brigadnickej praci", "skusobna doba", "zakladna mzda"],
@@ -130,7 +130,7 @@
       "category": "Práca a príjem",
       "subcategory": "Výplatné pásky a potvrdenia o príjme",
       "belongs_to": ["zamestnavatel", "uctovne_obdobie"],
-      "target_folder": "Dokumenty/05_Praca/Vyplatne_pasky/{year}",
+      "target_folder": "Dokumenty/Praca/Vyplatne pasky/{year}",
       "priority": 97,
       "match": {
         "any_keywords": ["vyplatna paska", "hruba mzda", "cista mzda", "odvody zamestnanca", "preddavok na dan", "ročne zuctovanie"],
@@ -143,7 +143,7 @@
       "category": "Bývanie a energie",
       "subcategory": "Nájom, energie a vyúčtovania",
       "belongs_to": ["nehnutelnost", "dodavatel_energii", "cislo_odberneho_miesta"],
-      "target_folder": "Dokumenty/06_Byvanie/Energie_a_vyuctovania/{year}",
+      "target_folder": "Dokumenty/Byvanie/Energie a vyuctovania/{year}",
       "priority": 90,
       "match": {
         "any_keywords": ["rocne vyuctovanie", "zalohovy predpis", "odberne miesto", "eic kod", "podielovy fond", "najomna zmluva", "spravca bytoveho domu"],
@@ -156,7 +156,7 @@
       "category": "Poistenie",
       "subcategory": "Poistné zmluvy, PZP a hlásenia škôd",
       "belongs_to": ["poistovna", "cislo_zmluvy", "predmet_poistenia"],
-      "target_folder": "Dokumenty/07_Poistenie/{issuer}",
+      "target_folder": "Dokumenty/Poistenie/{issuer}",
       "priority": 96,
       "match": {
         "any_keywords": ["poistna zmluva", "poistka", "zelena karta", "pzp", "havarijne poistenie", "likvidacia skodovej udalosti", "poistne plnenie"],
@@ -169,7 +169,7 @@
       "category": "Zdravie",
       "subcategory": "Lekárske správy, výsledky a eRecept",
       "belongs_to": ["osoba", "lekar_zariadenie", "zdravotna_poistovna"],
-      "target_folder": "Dokumenty/08_Zdravie/Lekarske_spravy/{year}",
+      "target_folder": "Dokumenty/Zdravie/Lekarske spravy/{year}",
       "priority": 94,
       "match": {
         "any_keywords": ["lekarska sprava", "prepustacia sprava", "vysetrenie", "diagnoza", "vysledky rozboru", "praceneschopnost", "zdravotna poistovna"],
@@ -182,7 +182,7 @@
       "category": "Vzdelávanie",
       "subcategory": "Vysvedčenia, diplomy a potvrdenia o štúdiu",
       "belongs_to": ["osoba", "skola"],
-      "target_folder": "Dokumenty/09_Vzdelavanie/{issuer}",
+      "target_folder": "Dokumenty/Vzdelavanie/{issuer}",
       "priority": 93,
       "match": {
         "any_keywords": ["potvrdenie o navsteve skoly", "vysvedcenie", "maturitne vysvedcenie", "diplom", "certifikat", "osvedcenie o absolvovani", "zapisny list"],
@@ -195,7 +195,7 @@
       "category": "Vozidlá a doprava",
       "subcategory": "STK, EK, techničák a pokuty",
       "belongs_to": ["vozidlo_ecv", "vin"],
-      "target_folder": "Dokumenty/10_Vozidla/{year}",
+      "target_folder": "Dokumenty/Vozidla/{year}",
       "priority": 91,
       "match": {
         "any_keywords": ["osvedcenie o evidencii", "technicky preukaz", "protokol o technickej kontrole", "emisnej kontrole", "vin", "ecv", "dialnicna znamka"],
@@ -208,7 +208,7 @@
       "category": "Zmluvy (všeobecné)",
       "subcategory": "Kúpne, darovacie, o dielo a dodatky",
       "belongs_to": ["protistrana", "cislo_zmluvy"],
-      "target_folder": "Dokumenty/11_Zmluvy_ostatne/{year}",
+      "target_folder": "Dokumenty/Zmluvy ostatne/{year}",
       "priority": 50,
       "match": {
         "any_keywords": ["kupna zmluva", "zmluva o dielo", "darovacia zmluva", "dodatok c.", "zmluvne strany", "predmet zmluvy"],
@@ -221,7 +221,7 @@
       "category": "Nákupy a záruky",
       "subcategory": "Záručné listy, bločky a reklamácie",
       "belongs_to": ["predajca", "produkt", "faktura"],
-      "target_folder": "Dokumenty/12_Zaruky_a_reklamacie/{year}",
+      "target_folder": "Dokumenty/Zaruky a reklamacie/{year}",
       "priority": 88,
       "match": {
         "any_keywords": ["zarucny list", "reklamacny protokol", "odstupenie od zmluvy", "doklad o kupe", "pokladnicny doklad", "zarucna doba"],

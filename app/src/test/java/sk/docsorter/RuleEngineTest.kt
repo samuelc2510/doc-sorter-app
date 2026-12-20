@@ -12,11 +12,13 @@ import sk.docsorter.data.RulesValidator
 import sk.docsorter.domain.ClassificationStatus
 import sk.docsorter.domain.EntityExtractor
 import sk.docsorter.domain.FilenameRenderer
+import sk.docsorter.domain.FolderNames
 import sk.docsorter.domain.LinkKey
 import sk.docsorter.domain.LinkKeyType
 import sk.docsorter.domain.RuleEngine
 import sk.docsorter.domain.SafeRegex
 import sk.docsorter.domain.TextNormalizer
+import sk.docsorter.domain.isNewerVersion
 
 class RuleEngineTest {
     // Testuje sa priamo produkčný JSON (kópia súboru z GitHubu), takže test overuje aj jeho validitu.
@@ -119,18 +121,43 @@ class RuleEngineTest {
     @Test fun `validator odmietne nebezpecnu cestu a neznamu schemu`() {
         val raw = rulesFile.readText()
         assertThrows { RulesValidator.parse(raw.replace("\"schema_version\": \"1.1\"", "\"schema_version\": \"9.0\"")) }
-        assertThrows { RulesValidator.parse(raw.replace("Dokumenty/11_Zmluvy_ostatne/{year}", "../../etc")) }
+        assertThrows { RulesValidator.parse(raw.replace("Dokumenty/Zmluvy ostatne/{year}", "../../etc")) }
         assertThrows { RulesValidator.parse(raw.replace("\"iban_sk\": \"", "\"iban_sk\": \"(a+)+")) }
     }
 
     @Test fun `nazov suboru a priecinok sa vygeneruju zo sablon pravidla`() {
         val r = engine.classify(amendment)
         val ctx = FilenameRenderer.context(r.entities, "scan.pdf", LocalDate.of(2024, 3, 5))
-        assertEquals("Dokumenty/11_Zmluvy_ostatne/2024", FilenameRenderer.renderFolder(r.targetFolderTemplate, ctx))
+        assertEquals("Dokumenty/Zmluvy ostatne/2024", FilenameRenderer.renderFolder(r.targetFolderTemplate, ctx))
         val name = FilenameRenderer.renderFileName(r.filenameTemplate!!, ctx, "pdf")
         assertEquals("2024-03-05_Zmluva_12345678_2023-045.pdf", name)
         val taken = setOf(name, name.removeSuffix(".pdf") + "_1.pdf")
         assertEquals(name.removeSuffix(".pdf") + "_2.pdf", FilenameRenderer.resolveCollision(name) { it in taken })
+    }
+
+    @Test fun `priecinky nemaju cislovanie ani podciarkovniky`() {
+        val ctx = mapOf("year" to "2024", "doc_subtype" to "danove_priznanie")
+        // aj keď pravidlá na GitHube ešte číslovanie majú
+        assertEquals("Dokumenty/Financie/Faktury/2024", FilenameRenderer.renderFolder("Dokumenty/01_Financie/Faktury/{year}", ctx))
+        assertEquals("Dokumenty/Dane a odvody/Danovy urad", FilenameRenderer.renderFolder("Dokumenty/02_Dane_a_odvody/Danovy_urad", ctx))
+        assertEquals("Dokumenty/Nezaradene", FilenameRenderer.renderFolder("Dokumenty/00_Nezaradene", ctx))
+        assertEquals("Dane/danove priznanie", FilenameRenderer.renderFolder("Dane/{doc_subtype}", ctx))
+        assertEquals("2024", FilenameRenderer.renderFolder("{year}", ctx)) // rok sa nesmie orezať
+    }
+
+    @Test fun `nazov priecinka na zobrazenie a porovnanie`() {
+        assertEquals("Zmluvy ostatne", FolderNames.clean("11_Zmluvy_ostatne"))
+        assertEquals("Zaruky a reklamacie", FolderNames.clean("12 Zaruky a reklamacie"))
+        assertEquals("2024", FolderNames.clean("2024"))
+        assertEquals(FolderNames.key("11_Zmluvy_ostatne"), FolderNames.key("zmluvy ostatné"))
+    }
+
+    @Test fun `vydania sa porovnavaju ciselne`() {
+        assertTrue(isNewerVersion("1.0.12", "1.0.9"))
+        assertTrue(isNewerVersion("v1.1.0", "1.0.99"))
+        assertTrue(!isNewerVersion("1.0.5", "1.0.5"))
+        assertTrue(!isNewerVersion("1.0.4", "1.0.5"))
+        assertTrue(isNewerVersion("1.0.1", "1.0.0"))
     }
 
     private fun assertThrows(block: () -> Unit) {

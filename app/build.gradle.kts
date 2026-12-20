@@ -12,8 +12,20 @@ android {
         applicationId = "sk.docsorter"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
+        // CI (GitHub Actions) dodá číslo behu -> každá nová verzia má vyššie versionCode (nutné pre aktualizáciu)
+        val build = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0
+        versionCode = maxOf(build, 1)
+        versionName = "1.0.$build"
+    }
+
+    // Pevný podpisový kľúč: bez neho by každý build z GitHubu mal inú podpis a Android by ho nepustil cez starú verziu.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
 
     buildTypes {

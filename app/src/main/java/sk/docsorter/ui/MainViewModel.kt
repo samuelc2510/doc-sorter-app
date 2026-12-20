@@ -33,11 +33,14 @@ import sk.docsorter.data.SearchHit
 import sk.docsorter.data.StoredKey
 import sk.docsorter.data.TextExtractor
 import sk.docsorter.data.TreeBrowser
+import sk.docsorter.data.UpdateInfo
+import sk.docsorter.data.Updater
 import sk.docsorter.domain.ClassificationStatus
 import sk.docsorter.domain.FilenameRenderer
 import sk.docsorter.domain.LinkKey
 import sk.docsorter.domain.RuleEngine
 import sk.docsorter.domain.TextNormalizer
+import sk.docsorter.domain.isNewerVersion
 
 data class RulesInfo(val version: String, val count: Int, val origin: RulesOrigin, val warning: String?)
 
@@ -61,20 +64,27 @@ data class UiState(
     val processing: Int = 0,
     val proposals: List<Proposal> = emptyList(),
     val deleteOriginal: Boolean = true,
+    val showWelcome: Boolean = false,
+    val appVersion: String = "",
+    val update: UpdateInfo? = null,
+    val checkingUpdate: Boolean = false,
+    val updateMessage: String? = null,
     val message: String? = null,
 )
 
-data class FileCrumb(val docId: String, val name: String, val path: String)
-
 data class FilesState(
-    val crumbs: List<FileCrumb> = emptyList(),
-    val entries: List<DocEntry> = emptyList(),
-    val loading: Boolean = false,
+    val rootId: String? = null,
+    /** documentId priečinka -> jeho obsah (načítava sa postupne pri rozbalení). */
+    val children: Map<String, List<DocEntry>> = emptyMap(),
+    val expanded: Set<String> = emptySet(),
+    val loadingIds: Set<String> = emptySet(),
     val error: String? = null,
     val query: String = "",
     val results: List<SearchHit> = emptyList(),
     val searching: Boolean = false,
     val searchNote: String? = null,
+    val revealId: String? = null,
+    val highlightId: String? = null,
 )
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -84,11 +94,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val incoming = IncomingStore(ctx)
     private val extractor = TextExtractor()
     private val index = IndexStore(File(ctx.filesDir, "index.json"))
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .build()
+    private val updater = Updater(ctx, http)
     private val repo = RulesRepository(
-        client = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .build(),
+        client = http,
         cache = FileRulesCache(File(ctx.filesDir, "rules")),
         assetsJson = { ctx.assets.open("sk-official-docs.json").bufferedReader().use { it.readText() } },
     )
@@ -97,12 +109,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val sources = mutableMapOf<String, IncomingDoc>()
 
     private val _state = MutableStateFlow(
-        UiState(rootName = rootDoc()?.name, deleteOriginal = folders.deleteOriginal),
+        UiState(
+            rootName = rootDoc()?.name,
+            deleteOriginal = folders.deleteOriginal,
+            showWelcome = !folders.onboardingDone,
+            appVersion = updater.currentVersion(),
+        ),
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     init {
         incoming.clearStale()
+        checkUpdate(silent = true)
         syncRules() // pravidlá sa pri každom štarte kontrolujú na GitHube (ETag = lacné)
     }
 
@@ -117,6 +135,41 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(rootName = rootDoc()?.name) }
         searchJob?.cancel()
         _files.value = FilesState()
+    }
+
+    fun finishWelcome() {
+        folders.onboardingDone = true
+        _state.update { it.copy(showWelcome = false) }
+    }
+
+    fun openWelcome() = _state.update { it.copy(showWelcome = true) }
+
+    fun checkUpdate(silent: Boolean = false) {
+        viewModelScope.launch {
+            _state.update { it.copy(checkingUpdate = true, updateMessage = if (silent) it.updateMessage else null) }
+            val r = withContext(Dispatchers.IO) { runCatching { updater.fetchLatest() } }
+            val info = r.getOrNull()
+            _state.update {
+                val newer = info != null && isNewerVersion(info.version, it.appVersion)
+                it.copy(
+                    checkingUpdate = false,
+                    update = if (newer) info else null,
+                    updateMessage = when {
+                        silent -> it.updateMessage
+                        r.isFailure -> "Kontrola zlyhala: ${r.exceptionOrNull()?.message}"
+                        info == null -> "Na GitHube zatiaľ nie je žiadne vydanie (repozitár musí byť verejný)"
+                        newer -> "Dostupná je verzia ${info.version}"
+                        else -> "Máš najnovšiu verziu (${it.appVersion})"
+                    },
+                )
+            }
+        }
+    }
+
+    fun installUpdate() {
+        val info = _state.value.update ?: return
+        val msg = runCatching { updater.startDownload(info) }.getOrElse { "Aktualizáciu sa nepodarilo spustiť: ${it.message}" }
+        _state.update { it.copy(updateMessage = msg) }
     }
 
     fun setDeleteOriginal(value: Boolean) {
@@ -260,7 +313,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // ---------- Prehliadač súborov ----------
+    // ---------- Strom priečinkov a vyhľadávanie ----------
     private val browser = TreeBrowser(ctx)
     private val _files = MutableStateFlow(FilesState())
     val files: StateFlow<FilesState> = _files.asStateFlow()
@@ -269,47 +322,97 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun treeUri(): Uri? = folders.rootUri?.takeIf { folders.hasPermission(it) }
 
-    private fun rootCrumb(tree: Uri) =
-        FileCrumb(browser.rootDocumentId(tree), _state.value.rootName ?: "Koreň", "")
+    private fun pathOfFolder(f: FilesState, id: String): String =
+        if (id == f.rootId) "" else f.children.values.asSequence().flatten().firstOrNull { it.documentId == id }?.path ?: ""
 
-    /** Načíta (obnoví) aktuálny priečinok; pri prvom volaní začne v koreni. */
+    /** Obnoví koreň a všetky rozbalené priečinky (rozbalenie sa zachová). */
     fun loadFiles() {
         val tree = treeUri() ?: run { _files.value = FilesState(); return }
-        val crumbs = _files.value.crumbs.ifEmpty { listOf(rootCrumb(tree)) }
-        _files.update { it.copy(crumbs = crumbs, loading = true, error = null) }
+        val rootId = browser.rootDocumentId(tree)
+        val snapshot = _files.value.copy(rootId = rootId)
+        val ids = (listOf(rootId) + snapshot.expanded).distinct()
+        val paths = ids.associateWith { pathOfFolder(snapshot, it) }
+        _files.update { it.copy(rootId = rootId, loadingIds = ids.toSet(), error = null, highlightId = null) }
         listJob?.cancel()
         listJob = viewModelScope.launch {
-            val target = crumbs.last()
-            val result = withContext(Dispatchers.IO) { runCatching { browser.list(tree, target.docId, target.path) } }
-            _files.update {
-                it.copy(
-                    entries = result.getOrDefault(emptyList()),
-                    loading = false,
-                    error = result.exceptionOrNull()?.let { e -> "Priečinok sa nepodarilo načítať: ${e.message}" },
+            val results = withContext(Dispatchers.IO) {
+                ids.map { id -> id to runCatching { browser.list(tree, id, paths[id] ?: "") } }
+            }
+            _files.update { cur ->
+                val ok = results.filter { it.second.isSuccess }.associate { it.first to it.second.getOrThrow() }
+                val failure = results.firstOrNull { it.second.isFailure }?.second?.exceptionOrNull()
+                cur.copy(
+                    children = cur.children + ok,
+                    loadingIds = emptySet(),
+                    error = failure?.let { e -> "Priečinok sa nepodarilo načítať: ${e.message}" },
                 )
             }
         }
     }
 
-    /** [fromSearch]: priečinok z výsledkov hľadania – brodiace omrvinky sa zjednodušia na koreň + priečinok. */
-    fun openFolder(e: DocEntry, fromSearch: Boolean = false) {
-        searchJob?.cancel()
-        _files.update {
-            val base = if (fromSearch) it.crumbs.take(1) else it.crumbs
-            it.copy(
-                crumbs = base + FileCrumb(e.documentId, e.name, e.path),
-                query = "", results = emptyList(), searching = false, searchNote = null,
-            )
+    fun toggleFolder(e: DocEntry) {
+        val f = _files.value
+        if (e.documentId in f.expanded) {
+            _files.update { it.copy(expanded = it.expanded - e.documentId) }
+            return
         }
-        loadFiles()
+        _files.update { it.copy(expanded = it.expanded + e.documentId) }
+        if (!f.children.containsKey(e.documentId)) loadChildren(e)
     }
 
-    fun goToCrumb(index: Int) {
-        searchJob?.cancel()
-        _files.update {
-            it.copy(crumbs = it.crumbs.take(index + 1), query = "", results = emptyList(), searching = false, searchNote = null)
+    private fun loadChildren(e: DocEntry) {
+        val tree = treeUri() ?: return
+        _files.update { it.copy(loadingIds = it.loadingIds + e.documentId) }
+        viewModelScope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { browser.list(tree, e.documentId, e.path) } }
+            _files.update {
+                it.copy(
+                    children = r.getOrNull()?.let { list -> it.children + (e.documentId to list) } ?: it.children,
+                    loadingIds = it.loadingIds - e.documentId,
+                    error = r.exceptionOrNull()?.let { ex -> "Priečinok sa nepodarilo načítať: ${ex.message}" },
+                )
+            }
         }
-        loadFiles()
+    }
+
+    fun collapseAll() = _files.update { it.copy(expanded = emptySet(), highlightId = null) }
+
+    fun consumeReveal() = _files.update { it.copy(revealId = null) }
+
+    /** Zobrazí súbor/priečinok z výsledkov hľadania v strome (rozbalí cestu k nemu). */
+    fun reveal(entry: DocEntry) {
+        val tree = treeUri() ?: return
+        clearSearch()
+        viewModelScope.launch {
+            val rootId = browser.rootDocumentId(tree)
+            val loaded = mutableMapOf<String, List<DocEntry>>()
+            val toExpand = mutableSetOf<String>()
+            withContext(Dispatchers.IO) {
+                fun childrenOf(id: String, path: String): List<DocEntry>? =
+                    _files.value.children[id] ?: loaded[id]
+                        ?: runCatching { browser.list(tree, id, path) }.getOrNull()?.also { loaded[id] = it }
+                var curId = rootId
+                var curPath = ""
+                for (seg in entry.parentPath.split('/').filter { it.isNotEmpty() }) {
+                    val kids = childrenOf(curId, curPath) ?: break
+                    val dir = kids.firstOrNull { it.isDirectory && it.name == seg } ?: break
+                    toExpand += dir.documentId
+                    curId = dir.documentId
+                    curPath = dir.path
+                }
+                childrenOf(curId, curPath)
+            }
+            _files.update {
+                it.copy(
+                    rootId = rootId,
+                    children = it.children + loaded,
+                    expanded = it.expanded + toExpand + (if (entry.isDirectory) setOf(entry.documentId) else emptySet()),
+                    revealId = entry.documentId,
+                    highlightId = entry.documentId,
+                )
+            }
+            if (entry.isDirectory && !_files.value.children.containsKey(entry.documentId)) loadChildren(entry)
+        }
     }
 
     fun clearSearch() {
@@ -317,15 +420,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _files.update { it.copy(query = "", results = emptyList(), searching = false, searchNote = null) }
     }
 
-    fun back() {
-        val f = _files.value
-        when {
-            f.query.isNotEmpty() -> clearSearch()
-            f.crumbs.size > 1 -> goToCrumb(f.crumbs.size - 2)
-        }
-    }
-
-    /** Hľadá v aktuálnom priečinku a jeho podpriečinkoch (v koreni teda všade). */
+    /** Hľadá vo všetkých uložených dokumentoch (názov + zapamätané údaje: kategória, IČO, VS, číslo zmluvy…). */
     fun setQuery(q: String) {
         _files.update { it.copy(query = q) }
         searchJob?.cancel()
@@ -335,13 +430,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val tree = treeUri() ?: return
-        val start = _files.value.crumbs.lastOrNull() ?: rootCrumb(tree)
         searchJob = viewModelScope.launch {
             delay(300)
             _files.update { it.copy(searching = true, error = null) }
             val meta = index.all().associateBy { it.path }
             val result = withContext(Dispatchers.IO) {
-                runCatching { browser.search(tree, start.docId, start.path, tokens, meta) }
+                runCatching { browser.search(tree, browser.rootDocumentId(tree), "", tokens, meta) }
             }
             val r = result.getOrNull()
             _files.update {

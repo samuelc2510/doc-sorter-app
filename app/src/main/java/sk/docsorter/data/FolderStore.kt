@@ -15,6 +15,10 @@ class FolderStore(private val ctx: Context) {
         get() = prefs.getBoolean("delete_original", true)
         set(value) = prefs.edit().putBoolean("delete_original", value).apply()
 
+    var onboardingDone: Boolean
+        get() = prefs.getBoolean("onboarding_done", false)
+        set(value) = prefs.edit().putBoolean("onboarding_done", value).apply()
+
     fun hasPermission(uri: Uri): Boolean =
         ctx.contentResolver.persistedUriPermissions.any {
             it.uri == uri && it.isReadPermission && it.isWritePermission

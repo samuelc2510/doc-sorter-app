@@ -1,6 +1,7 @@
 package sk.docsorter.ui
 
 import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -58,6 +59,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -68,15 +70,23 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import sk.docsorter.data.RulesOrigin
+import sk.docsorter.data.UpdateInfo
+import sk.docsorter.data.Updater
 import sk.docsorter.domain.ClassificationStatus
 
 @Composable
 fun MainScreen(vm: MainViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
+    if (state.showWelcome) WelcomeScreen(onStart = vm::finishWelcome) else MainContent(vm, state)
+}
+
+@Composable
+private fun MainContent(vm: MainViewModel, state: UiState) {
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     var editing by remember { mutableStateOf<Proposal?>(null) }
     var tab by rememberSaveable { mutableStateOf(0) }
+    var focusSearch by remember { mutableStateOf(false) }
 
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
@@ -99,7 +109,7 @@ fun MainScreen(vm: MainViewModel) {
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            NavigationBar {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                 NavigationBarItem(
                     selected = tab == 0, onClick = { tab = 0 },
                     icon = { Text("📥", fontSize = 22.sp) }, label = { Text("Dokumenty") },
@@ -114,13 +124,34 @@ fun MainScreen(vm: MainViewModel) {
         contentWindowInsets = WindowInsets(0.dp, 0.dp, 0.dp, 0.dp),
     ) { pad ->
         if (tab == 1) {
-            FilesScreen(vm, hasRoot = state.rootName != null, onSetup = { tab = 0 }, modifier = Modifier.padding(pad))
+            FilesScreen(
+                vm,
+                hasRoot = state.rootName != null,
+                onSetup = { tab = 0 },
+                focusSearch = focusSearch,
+                onFocusHandled = { focusSearch = false },
+                modifier = Modifier.padding(pad),
+            )
         } else LazyColumn(
             modifier = Modifier.fillMaxSize().padding(pad),
             contentPadding = PaddingValues(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item { Header(state, onSyncRules = vm::syncRules, onPickFolder = pickFolder) }
+            state.update?.let { info ->
+                item {
+                    Box(Modifier.padding(horizontal = 16.dp)) {
+                        UpdateBanner(info, state.updateMessage, onInstall = vm::installUpdate)
+                    }
+                }
+            }
+            if (state.rootName != null) {
+                item {
+                    Box(Modifier.padding(horizontal = 16.dp)) {
+                        SearchEntry(onClick = { tab = 1; focusSearch = true })
+                    }
+                }
+            }
             item {
                 Box(Modifier.padding(horizontal = 16.dp)) {
                     if (state.rootName == null) SetupCard(pickFolder) else AddCard(state.processing, pickDocs)
@@ -147,7 +178,14 @@ fun MainScreen(vm: MainViewModel) {
             }
             item {
                 Box(Modifier.padding(horizontal = 16.dp)) {
-                    SettingsCard(state, vm::setDeleteOriginal, vm::syncRules, pickFolder)
+                    SettingsCard(
+                        state, vm::setDeleteOriginal, vm::syncRules, pickFolder, vm::openWelcome,
+                        onCheckUpdate = { vm.checkUpdate() },
+                        onOpenGithub = {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Updater.REPO_URL))) }
+                        },
+                        onInstallUpdate = vm::installUpdate,
+                    )
                 }
             }
         }
@@ -177,9 +215,7 @@ fun MainScreen(vm: MainViewModel) {
 private fun Header(state: UiState, onSyncRules: () -> Unit, onPickFolder: () -> Unit) {
     Box(
         Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
-            .background(Brush.linearGradient(listOf(Color(0xFF1565C0), Color(0xFF00897B))))
+            .brandHeader()
             .statusBarsPadding()
             .padding(horizontal = 20.dp, vertical = 20.dp),
     ) {
@@ -255,10 +291,21 @@ private fun AddCard(processing: Int, onPick: () -> Unit) {
     Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = cardColors(),
         elevation = CardDefaults.cardElevation(2.dp)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(onClick = onPick, modifier = Modifier.fillMaxWidth().height(60.dp), shape = RoundedCornerShape(18.dp)) {
-                Icon(Icons.Filled.Add, contentDescription = null)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(64.dp)
+                    .shadow(6.dp, RoundedCornerShape(20.dp))
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(BrandGradient)
+                    .clickable(onClick = onPick)
+                    .padding(horizontal = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = null, tint = Color.White)
                 Spacer(Modifier.width(10.dp))
-                Text("Pridať dokument", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Text("Pridať dokument", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             }
             Text(
                 "Vyber PDF alebo fotku dokumentu. Dokument môžeš aj zdieľať z inej aplikácie priamo do Triediča.",
@@ -289,7 +336,7 @@ private fun EmptyState() {
 @Composable
 private fun StatusPill(status: ClassificationStatus) {
     val ok = status == ClassificationStatus.CLASSIFIED
-    val color = if (ok) Color(0xFF2E7D32) else Color(0xFFEF6C00)
+    val color = if (ok) Color(0xFF2E7D32) else Color(0xFFB45309)
     Box(Modifier.clip(RoundedCornerShape(50)).background(color.copy(alpha = 0.14f)).padding(horizontal = 10.dp, vertical = 4.dp)) {
         Text(if (ok) "Pripravené" else "Skontrolovať", color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
     }
@@ -315,7 +362,7 @@ private fun ProposalCard(p: Proposal, onConfirm: () -> Unit, onSkip: () -> Unit,
                 StatusPill(p.status)
             }
             if (p.status == ClassificationStatus.NEEDS_REVIEW && p.reason != null) {
-                Text("⚠️ ${p.reason}", color = Color(0xFFEF6C00), style = MaterialTheme.typography.bodySmall)
+                Text("⚠️ ${p.reason}", color = Color(0xFFB45309), style = MaterialTheme.typography.bodySmall)
             }
             Column(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
@@ -359,6 +406,10 @@ private fun SettingsCard(
     onDeleteOriginal: (Boolean) -> Unit,
     onSync: () -> Unit,
     onPickFolder: () -> Unit,
+    onHelp: () -> Unit,
+    onCheckUpdate: () -> Unit,
+    onOpenGithub: () -> Unit,
+    onInstallUpdate: () -> Unit,
 ) {
     Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = cardColors(),
         elevation = CardDefaults.cardElevation(1.dp)) {
@@ -382,6 +433,25 @@ private fun SettingsCard(
                 OutlinedButton(onClick = onSync, enabled = !state.rulesLoading) { Text("Synchronizovať") }
                 OutlinedButton(onClick = onPickFolder) { Text("Zmeniť priečinok") }
             }
+            TextButton(onClick = onHelp) { Text("❓ Ako aplikácia funguje") }
+
+            Text("Aktualizácia aplikácie", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Text(
+                "Nainštalovaná verzia: ${state.appVersion}",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            state.updateMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onCheckUpdate, enabled = !state.checkingUpdate) {
+                    Text(if (state.checkingUpdate) "Kontrolujem…" else "Skontrolovať")
+                }
+                OutlinedButton(onClick = onOpenGithub) { Text("GitHub") }
+            }
+            if (state.update != null) {
+                Button(onClick = onInstallUpdate, modifier = Modifier.fillMaxWidth()) {
+                    Text("Aktualizovať na ${state.update.version}")
+                }
+            }
         }
     }
 }
@@ -391,4 +461,46 @@ private fun originLabel(o: RulesOrigin) = when (o) {
     RulesOrigin.CACHE_NOT_MODIFIED -> "z GitHubu (bez zmeny)"
     RulesOrigin.CACHE -> "lokálna cache"
     RulesOrigin.ASSETS -> "vstavané (offline)"
+}
+
+@Composable
+private fun SearchEntry(onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(54.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("🔍", fontSize = 20.sp)
+        Text(
+            "Hľadať v uložených dokumentoch…",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun UpdateBanner(info: UpdateInfo, status: String?, onInstall: () -> Unit) {
+    Card(
+        Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("🚀 Dostupná nová verzia ${info.version}", fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer)
+            if (info.notes.isNotEmpty()) {
+                Text(info.notes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+            status?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer) }
+            Button(onClick = onInstall, shape = RoundedCornerShape(14.dp)) { Text("Stiahnuť a nainštalovať") }
+        }
+    }
 }

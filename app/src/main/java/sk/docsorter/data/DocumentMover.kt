@@ -6,6 +6,7 @@ import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
 import java.io.File
 import sk.docsorter.domain.FilenameRenderer
+import sk.docsorter.domain.FolderNames
 
 class DocumentMover(private val ctx: Context) {
 
@@ -14,11 +15,18 @@ class DocumentMover(private val ctx: Context) {
     private fun ensureFolder(root: DocumentFile, path: String): DocumentFile {
         var cur = root
         path.split('/').filter { it.isNotBlank() }.forEach { seg ->
-            cur = cur.findFile(seg)?.takeIf { it.isDirectory }
+            cur = findDir(cur, seg)
                 ?: cur.createDirectory(seg)
                 ?: error("Nepodarilo sa vytvoriť priečinok $seg")
         }
         return cur
+    }
+
+    /** Existujúci priečinok sa použije aj vtedy, keď sa líši len číslovaním/veľkosťou písmen. */
+    private fun findDir(parent: DocumentFile, name: String): DocumentFile? {
+        parent.findFile(name)?.takeIf { it.isDirectory }?.let { return it }
+        val want = FolderNames.key(name)
+        return parent.listFiles().firstOrNull { it.isDirectory && FolderNames.key(it.name ?: "") == want }
     }
 
     /** Uloží súbor do cieľového priečinka (vytvorí podpriečinky, ošetrí kolízie) a overí veľkosť. */
