@@ -66,24 +66,13 @@ enum class LinkKeyType(val key: String) {
     VEHICLE("vehicle");
 
     companion object {
-        // Slovník väzieb z JSON pravidiel -> typ kľúča, ktorý vieme extrahovať z textu.
-        // Neznáme názvy (uctovne_obdobie, osoba, …) sa ignorujú.
-        private val byName: Map<String, LinkKeyType> = buildMap {
-            entries.forEach { put(it.key, it) }
-            listOf(
-                "dodavatel", "zamestnavatel", "poistovna", "protistrana", "predajca", "dodavatel_energii",
-                "urad", "danovy_urad", "sud_exekutor", "lekar_zariadenie", "skola", "zdravotna_poistovna",
-            ).forEach { put(it, ICO) }
-            put("bankovy_ucet", IBAN)
-            put("obchodny_pripad", VARIABLE_SYMBOL)
-            put("cislo_zmluvy", CONTRACT_NUMBER)
-            put("spisova_znacka", CASE_NUMBER)
-            put("vozidlo_ecv", VEHICLE)
-            put("vin", VEHICLE)
+    fun fromKey(key: String): LinkKeyType? {
+        for (entry in entries) {
+            if (entry.key == key) return entry
         }
-
-        fun fromKey(key: String): LinkKeyType? = byName[key]
+        return null
     }
+}
 }
 
 data class LinkKey(val type: LinkKeyType, val value: String)
