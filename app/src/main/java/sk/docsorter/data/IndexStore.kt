@@ -2,6 +2,7 @@ package sk.docsorter.data
 
 import java.io.File
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import sk.docsorter.domain.LinkKey
 
@@ -29,7 +30,7 @@ class IndexStore(private val file: File) {
     fun add(entry: IndexEntry) {
         entries.add(entry)
         val tmp = File(file.parentFile, file.name + ".tmp")
-        tmp.writeText(json.encodeToString(entries.toList()))
+        tmp.writeText(json.encodeToString(ListSerializer(IndexEntry.serializer()), entries.toList()))
         if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
     }
 
