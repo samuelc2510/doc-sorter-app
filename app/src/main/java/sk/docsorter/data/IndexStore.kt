@@ -23,7 +23,7 @@ data class IndexEntry(
 class IndexStore(private val file: File) {
     private val json = Json { ignoreUnknownKeys = true }
     private val entries: MutableList<IndexEntry> = runCatching {
-        if (file.exists()) json.decodeFromString<List<IndexEntry>>(file.readText()) else emptyList()
+        if (file.exists()) json.decodeFromString(ListSerializer(IndexEntry.serializer()), file.readText()) else emptyList()
     }.getOrDefault(emptyList()).toMutableList()
 
     @Synchronized
@@ -33,6 +33,9 @@ class IndexStore(private val file: File) {
         tmp.writeText(json.encodeToString(ListSerializer(IndexEntry.serializer()), entries.toList()))
         if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
     }
+
+    @Synchronized
+    fun all(): List<IndexEntry> = entries.toList()
 
     /** Už zaradené dokumenty, ktoré zdieľajú aspoň jeden väzbový kľúč. */
     @Synchronized

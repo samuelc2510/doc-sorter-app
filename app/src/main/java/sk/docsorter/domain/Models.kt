@@ -66,13 +66,27 @@ enum class LinkKeyType(val key: String) {
     VEHICLE("vehicle");
 
     companion object {
-    fun fromKey(key: String): LinkKeyType? {
-        for (entry in entries) {
-            if (entry.key == key) return entry
+        // Názvy väzieb z JSON pravidiel -> typ kľúča, ktorý vieme extrahovať z textu.
+        // Neznáme názvy (uctovne_obdobie, osoba, …) sa ignorujú.
+        private val aliases: Map<String, LinkKeyType> = listOf(
+            "dodavatel", "zamestnavatel", "poistovna", "protistrana", "predajca", "dodavatel_energii",
+            "urad", "danovy_urad", "sud_exekutor", "lekar_zariadenie", "skola", "zdravotna_poistovna",
+        ).associateWith { ICO } + mapOf(
+            "bankovy_ucet" to IBAN,
+            "obchodny_pripad" to VARIABLE_SYMBOL,
+            "cislo_zmluvy" to CONTRACT_NUMBER,
+            "spisova_znacka" to CASE_NUMBER,
+            "vozidlo_ecv" to VEHICLE,
+            "vin" to VEHICLE,
+        )
+
+        fun fromKey(key: String): LinkKeyType? {
+            for (entry in entries) {
+                if (entry.key == key) return entry
+            }
+            return aliases[key]
         }
-        return null
     }
-}
 }
 
 data class LinkKey(val type: LinkKeyType, val value: String)

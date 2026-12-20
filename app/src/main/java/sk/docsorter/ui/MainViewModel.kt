@@ -1,6 +1,7 @@
 package sk.docsorter.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -9,6 +10,8 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -16,19 +19,25 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import sk.docsorter.data.DocEntry
 import sk.docsorter.data.DocumentMover
 import sk.docsorter.data.FileRulesCache
 import sk.docsorter.data.FolderStore
+import sk.docsorter.data.IncomingDoc
+import sk.docsorter.data.IncomingStore
 import sk.docsorter.data.IndexEntry
 import sk.docsorter.data.IndexStore
 import sk.docsorter.data.RulesOrigin
 import sk.docsorter.data.RulesRepository
+import sk.docsorter.data.SearchHit
 import sk.docsorter.data.StoredKey
 import sk.docsorter.data.TextExtractor
+import sk.docsorter.data.TreeBrowser
 import sk.docsorter.domain.ClassificationStatus
 import sk.docsorter.domain.FilenameRenderer
 import sk.docsorter.domain.LinkKey
 import sk.docsorter.domain.RuleEngine
+import sk.docsorter.domain.TextNormalizer
 
 data class RulesInfo(val version: String, val count: Int, val origin: RulesOrigin, val warning: String?)
 
@@ -49,16 +58,31 @@ data class UiState(
     val rootName: String? = null,
     val rules: RulesInfo? = null,
     val rulesLoading: Boolean = false,
-    val scanning: Boolean = false,
+    val processing: Int = 0,
     val proposals: List<Proposal> = emptyList(),
+    val deleteOriginal: Boolean = true,
     val message: String? = null,
+)
+
+data class FileCrumb(val docId: String, val name: String, val path: String)
+
+data class FilesState(
+    val crumbs: List<FileCrumb> = emptyList(),
+    val entries: List<DocEntry> = emptyList(),
+    val loading: Boolean = false,
+    val error: String? = null,
+    val query: String = "",
+    val results: List<SearchHit> = emptyList(),
+    val searching: Boolean = false,
+    val searchNote: String? = null,
 )
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val ctx = app.applicationContext
     private val folders = FolderStore(ctx)
     private val mover = DocumentMover(ctx)
-    private val extractor = TextExtractor(ctx)
+    private val incoming = IncomingStore(ctx)
+    private val extractor = TextExtractor()
     private val index = IndexStore(File(ctx.filesDir, "index.json"))
     private val repo = RulesRepository(
         client = OkHttpClient.Builder()
@@ -70,12 +94,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     )
 
     private var engine: RuleEngine? = null
-    private val files = mutableMapOf<String, DocumentFile>()
+    private val sources = mutableMapOf<String, IncomingDoc>()
 
-    private val _state = MutableStateFlow(UiState(rootName = rootDoc()?.name))
+    private val _state = MutableStateFlow(
+        UiState(rootName = rootDoc()?.name, deleteOriginal = folders.deleteOriginal),
+    )
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     init {
+        incoming.clearStale()
         syncRules() // pravidlá sa pri každom štarte kontrolujú na GitHube (ETag = lacné)
     }
 
@@ -85,9 +112,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun post(msg: String) = _state.update { it.copy(message = msg) }
     fun dismissMessage() = _state.update { it.copy(message = null) }
 
-    fun setRoot(uri: android.net.Uri) {
+    fun setRoot(uri: Uri) {
         folders.rootUri = uri
-        _state.update { it.copy(rootName = rootDoc()?.name, proposals = emptyList()) }
+        _state.update { it.copy(rootName = rootDoc()?.name) }
+        searchJob?.cancel()
+        _files.value = FilesState()
+    }
+
+    fun setDeleteOriginal(value: Boolean) {
+        folders.deleteOriginal = value
+        _state.update { it.copy(deleteOriginal = value) }
     }
 
     fun syncRules() {
@@ -114,33 +148,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun scan() {
-        val root = rootDoc() ?: run { post("Najprv vyber koreňový priečinok"); return }
+    /** Dokumenty, ktoré človek vložil (výber súborov alebo zdieľanie z inej aplikácie). */
+    fun addDocuments(uris: List<Uri>) {
+        if (uris.isEmpty()) return
         viewModelScope.launch {
-            _state.update { it.copy(scanning = true, proposals = emptyList()) }
-            files.clear()
-            if (engine == null && !loadRules(force = false)) {
-                _state.update { it.copy(scanning = false) }
+            _state.update { it.copy(processing = it.processing + uris.size) }
+            if (engine == null) loadRules(force = false)
+            val eng = engine
+            if (eng == null) {
+                _state.update { it.copy(processing = (it.processing - uris.size).coerceAtLeast(0)) }
                 return@launch
             }
-            val eng = engine!!
-            val inbox = withContext(Dispatchers.IO) { mover.listInbox(root) }
-            if (inbox.isEmpty()) post("Priečinok Inbox je prázdny – vlož doň PDF alebo fotky dokumentov")
-            for (file in inbox) {
-                val proposal = withContext(Dispatchers.IO) { buildProposal(eng, file) }
-                files[proposal.id] = file
-                _state.update { it.copy(proposals = it.proposals + proposal) }
+            var skipped = 0
+            for (uri in uris) {
+                val doc = withContext(Dispatchers.IO) { runCatching { incoming.import(uri) }.getOrNull() }
+                if (doc == null) {
+                    skipped++
+                } else {
+                    val proposal = withContext(Dispatchers.IO) { buildProposal(eng, doc) }
+                    sources[proposal.id] = doc
+                    _state.update { it.copy(proposals = it.proposals + proposal) }
+                }
+                _state.update { it.copy(processing = (it.processing - 1).coerceAtLeast(0)) }
             }
-            _state.update { it.copy(scanning = false) }
+            if (skipped > 0) post("Nepodporovaný alebo nečitateľný súbor: $skipped (podporované sú PDF a obrázky)")
         }
     }
 
-    private suspend fun buildProposal(eng: RuleEngine, file: DocumentFile): Proposal {
-        val name = file.name ?: "dokument"
-        val text = extractor.extract(file.uri, file.type)
+    private suspend fun buildProposal(eng: RuleEngine, doc: IncomingDoc): Proposal {
+        val name = doc.displayName
+        val text = extractor.extract(doc.file, doc.mime)
         val r = eng.classify(text)
         val rc = FilenameRenderer.context(r.entities, name, docSubtype = r.matchedKeywords.firstOrNull())
-        val ext = name.substringAfterLast('.', "")
+        val ext = doc.extension
+        val keepName = if (name.contains('.')) name else "$name.$ext"
         return Proposal(
             id = UUID.randomUUID().toString(),
             name = name,
@@ -149,24 +190,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             category = listOfNotNull(r.category, r.subcategory).joinToString(" / ").ifEmpty { null },
             ruleId = r.rule?.id,
             folder = FilenameRenderer.renderFolder(r.targetFolderTemplate, rc).ifEmpty { "00_Nezaradene" },
-            newName = r.filenameTemplate?.let { FilenameRenderer.renderFileName(it, rc, ext) } ?: name,
+            newName = r.filenameTemplate?.let { FilenameRenderer.renderFileName(it, rc, ext) } ?: keepName,
             keys = r.linkKeys,
             related = index.findRelated(r.linkKeys).map { it.path },
         )
     }
 
     fun skip(id: String) {
-        files.remove(id)
+        sources.remove(id)?.file?.delete()
         _state.update { s -> s.copy(proposals = s.proposals.filterNot { it.id == id }) }
     }
 
     fun edit(id: String, folder: String, newName: String) {
         val cleanFolder = FilenameRenderer.renderFolder(folder, emptyMap()).ifEmpty { "00_Nezaradene" }
-        val cleanName = FilenameRenderer.sanitize(newName).ifEmpty { return }
+        val cleanName = FilenameRenderer.sanitize(newName)
+        if (cleanName.isEmpty()) return
         _state.update { s ->
-            s.copy(proposals = s.proposals.map {
-                if (it.id == id) it.copy(folder = cleanFolder, newName = cleanName, status = ClassificationStatus.CLASSIFIED, reason = null) else it
-            })
+            s.copy(
+                proposals = s.proposals.map {
+                    if (it.id == id) {
+                        it.copy(folder = cleanFolder, newName = cleanName, status = ClassificationStatus.CLASSIFIED, reason = null)
+                    } else it
+                },
+            )
         }
     }
 
@@ -178,18 +224,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val ids = _state.value.proposals.filter { it.status == ClassificationStatus.CLASSIFIED }.map { it.id }
             var errors = 0
-            ids.forEach { if (moveOne(it, reportSuccess = false) != null) errors++ }
-            post(if (errors == 0) "Presunutých: ${ids.size}" else "Presunutých: ${ids.size - errors}, chýb: $errors")
+            ids.forEach { if (moveOne(it, report = false) != null) errors++ }
+            post(if (errors == 0) "Uložených: ${ids.size}" else "Uložených: ${ids.size - errors}, chýb: $errors")
         }
     }
 
     /** Vráti text správy (úspech/chyba) alebo null pri tichom úspechu. */
-    private suspend fun moveOne(id: String, reportSuccess: Boolean = true): String? {
+    private suspend fun moveOne(id: String, report: Boolean = true): String? {
         val p = _state.value.proposals.firstOrNull { it.id == id } ?: return null
-        val file = files[id] ?: return "Súbor sa už nenašiel"
-        val root = rootDoc() ?: return "Koreňový priečinok nie je dostupný"
+        val doc = sources[id] ?: return "Dokument sa už nenašiel"
+        val root = rootDoc() ?: return "Najprv vyber cieľový priečinok"
         return try {
-            val path = withContext(Dispatchers.IO) { mover.move(file, root, p.folder, p.newName) }
+            val path = withContext(Dispatchers.IO) { mover.store(doc.file, doc.mime, root, p.folder, p.newName) }
+            val wantDelete = _state.value.deleteOriginal
+            val deleted = wantDelete && withContext(Dispatchers.IO) { mover.deleteOriginal(doc.sourceUri) }
+            doc.file.delete()
+            sources.remove(id)
             index.add(
                 IndexEntry(
                     path = path,
@@ -200,13 +250,108 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     keys = p.keys.map { StoredKey(it.type.key, it.value) },
                 ),
             )
-            files.remove(id)
             _state.update { s -> s.copy(proposals = s.proposals.filterNot { it.id == id }) }
-            if (reportSuccess) "Presunuté do $path" else null
+            if (!report) null
+            else "Uložené do $path" + if (wantDelete && !deleted) " (originál ostal na pôvodnom mieste)" else ""
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (reportSuccess) "Presun zlyhal: ${e.message}" else "chyba"
+            if (report) "Uloženie zlyhalo: ${e.message}" else "chyba"
+        }
+    }
+
+    // ---------- Prehliadač súborov ----------
+    private val browser = TreeBrowser(ctx)
+    private val _files = MutableStateFlow(FilesState())
+    val files: StateFlow<FilesState> = _files.asStateFlow()
+    private var listJob: Job? = null
+    private var searchJob: Job? = null
+
+    private fun treeUri(): Uri? = folders.rootUri?.takeIf { folders.hasPermission(it) }
+
+    private fun rootCrumb(tree: Uri) =
+        FileCrumb(browser.rootDocumentId(tree), _state.value.rootName ?: "Koreň", "")
+
+    /** Načíta (obnoví) aktuálny priečinok; pri prvom volaní začne v koreni. */
+    fun loadFiles() {
+        val tree = treeUri() ?: run { _files.value = FilesState(); return }
+        val crumbs = _files.value.crumbs.ifEmpty { listOf(rootCrumb(tree)) }
+        _files.update { it.copy(crumbs = crumbs, loading = true, error = null) }
+        listJob?.cancel()
+        listJob = viewModelScope.launch {
+            val target = crumbs.last()
+            val result = withContext(Dispatchers.IO) { runCatching { browser.list(tree, target.docId, target.path) } }
+            _files.update {
+                it.copy(
+                    entries = result.getOrDefault(emptyList()),
+                    loading = false,
+                    error = result.exceptionOrNull()?.let { e -> "Priečinok sa nepodarilo načítať: ${e.message}" },
+                )
+            }
+        }
+    }
+
+    /** [fromSearch]: priečinok z výsledkov hľadania – brodiace omrvinky sa zjednodušia na koreň + priečinok. */
+    fun openFolder(e: DocEntry, fromSearch: Boolean = false) {
+        searchJob?.cancel()
+        _files.update {
+            val base = if (fromSearch) it.crumbs.take(1) else it.crumbs
+            it.copy(
+                crumbs = base + FileCrumb(e.documentId, e.name, e.path),
+                query = "", results = emptyList(), searching = false, searchNote = null,
+            )
+        }
+        loadFiles()
+    }
+
+    fun goToCrumb(index: Int) {
+        searchJob?.cancel()
+        _files.update {
+            it.copy(crumbs = it.crumbs.take(index + 1), query = "", results = emptyList(), searching = false, searchNote = null)
+        }
+        loadFiles()
+    }
+
+    fun clearSearch() {
+        searchJob?.cancel()
+        _files.update { it.copy(query = "", results = emptyList(), searching = false, searchNote = null) }
+    }
+
+    fun back() {
+        val f = _files.value
+        when {
+            f.query.isNotEmpty() -> clearSearch()
+            f.crumbs.size > 1 -> goToCrumb(f.crumbs.size - 2)
+        }
+    }
+
+    /** Hľadá v aktuálnom priečinku a jeho podpriečinkoch (v koreni teda všade). */
+    fun setQuery(q: String) {
+        _files.update { it.copy(query = q) }
+        searchJob?.cancel()
+        val tokens = TextNormalizer.normalize(q).split(' ').filter { it.isNotEmpty() }
+        if (tokens.isEmpty()) {
+            _files.update { it.copy(results = emptyList(), searching = false, searchNote = null) }
+            return
+        }
+        val tree = treeUri() ?: return
+        val start = _files.value.crumbs.lastOrNull() ?: rootCrumb(tree)
+        searchJob = viewModelScope.launch {
+            delay(300)
+            _files.update { it.copy(searching = true, error = null) }
+            val meta = index.all().associateBy { it.path }
+            val result = withContext(Dispatchers.IO) {
+                runCatching { browser.search(tree, start.docId, start.path, tokens, meta) }
+            }
+            val r = result.getOrNull()
+            _files.update {
+                it.copy(
+                    results = r?.hits ?: emptyList(),
+                    searching = false,
+                    searchNote = if (r?.truncated == true) "Zobrazených je prvých ${r.hits.size} výsledkov – spresni hľadanie" else null,
+                    error = result.exceptionOrNull()?.let { e -> "Hľadanie zlyhalo: ${e.message}" },
+                )
+            }
         }
     }
 }
