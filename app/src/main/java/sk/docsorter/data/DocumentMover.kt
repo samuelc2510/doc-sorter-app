@@ -1,0 +1,47 @@
+package sk.docsorter.data
+
+import android.content.Context
+import android.net.Uri
+import android.provider.DocumentsContract
+import androidx.documentfile.provider.DocumentFile
+import java.io.File
+import sk.docsorter.domain.FilenameRenderer
+
+class DocumentMover(private val ctx: Context) {
+
+    fun root(uri: Uri): DocumentFile? = DocumentFile.fromTreeUri(ctx, uri)
+
+    private fun ensureFolder(root: DocumentFile, path: String): DocumentFile {
+        var cur = root
+        path.split('/').filter { it.isNotBlank() }.forEach { seg ->
+            cur = cur.findFile(seg)?.takeIf { it.isDirectory }
+                ?: cur.createDirectory(seg)
+                ?: error("Nepodarilo sa vytvoriť priečinok $seg")
+        }
+        return cur
+    }
+
+    /** Uloží súbor do cieľového priečinka (vytvorí podpriečinky, ošetrí kolízie) a overí veľkosť. */
+    fun store(source: File, mime: String, root: DocumentFile, folderPath: String, fileName: String): String {
+        val dir = ensureFolder(root, folderPath)
+        val finalName = FilenameRenderer.resolveCollision(fileName) { dir.findFile(it) != null }
+        val dest = dir.createFile(mime, finalName) ?: error("Nepodarilo sa vytvoriť cieľový súbor")
+        try {
+            val output = ctx.contentResolver.openOutputStream(dest.uri) ?: error("Nedá sa zapisovať")
+            source.inputStream().use { i -> output.use { o -> i.copyTo(o) } }
+            val len = dest.length()
+            if (len != 0L && len != source.length()) error("Kontrola veľkosti zlyhala")
+        } catch (e: Exception) {
+            dest.delete()
+            throw e
+        }
+        return folderPath.trim('/') + "/" + (dest.name ?: finalName)
+    }
+
+    /** Best effort: originál sa zmaže len po úspešnom uložení; ak to zdroj nedovolí, ostane. */
+    fun deleteOriginal(uri: Uri): Boolean = try {
+        DocumentsContract.deleteDocument(ctx.contentResolver, uri)
+    } catch (e: Exception) {
+        false
+    }
+}
