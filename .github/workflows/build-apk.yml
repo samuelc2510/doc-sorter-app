@@ -5,6 +5,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -16,22 +19,31 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Priprav Android SDK a licencie
+      - name: Prijať licencie a overiť SDK
         run: |
           export ANDROID_SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           yes | sdkmanager --sdk_root="$ANDROID_SDK_ROOT" --licenses >/dev/null || true
 
-      - name: Spustiteľný gradlew
-        run: chmod +x ./gradlew
-
       - name: Unit testy
-        run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
+        run: gradle testDebugUnitTest --no-daemon
         continue-on-error: true
 
       - name: Zostav debug APK
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+        run: gradle assembleDebug --no-daemon
+
+      - name: Pomenuj APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk triedic-dokumentov.apk
 
       - uses: actions/upload-artifact@v4
         with:
           name: triedic-dokumentov-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: triedic-dokumentov.apk
+
+      # Vydanie na GitHube: aplikácia si ho sama nájde a ponúkne aktualizáciu
+      - name: Vydať release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Triedič dokumentov 1.0.${{ github.run_number }}
+          files: triedic-dokumentov.apk
+          make_latest: true
