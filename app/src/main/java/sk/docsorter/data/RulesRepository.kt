@@ -96,7 +96,8 @@ class RulesRepository(
         RulesLoadResult(RulesValidator.parse(assetsJson()), RulesOrigin.ASSETS, warning)
     }
 
-    private fun fetch(sendEtag: Boolean): Fetch = try {
+    private fun fetch(sendEtag: Boolean): Fetch = run {
+        try {
         val parsed = url.toHttpUrlOrNull()
         if (parsed == null || !parsed.isHttps || parsed.host !in ALLOWED_HOSTS) {
             return Fetch.Failed("Neplatný alebo nebezpečný URL zdroj")
@@ -128,6 +129,7 @@ class RulesRepository(
         Fetch.Failed("Sieť nedostupná")
     } catch (e: RulesValidationException) {
         Fetch.Failed("Neplatné pravidlá: ${e.message}")
+    }
     }
 
     companion object {

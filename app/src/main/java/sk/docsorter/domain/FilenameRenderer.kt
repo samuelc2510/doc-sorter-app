@@ -11,7 +11,7 @@ import java.time.LocalDate
 object FilenameRenderer {
     private val placeholder = Regex("\{([a-z_]+)\}")
     private val slashes = Regex("[\\/]")
-    private val forbidden = Regex("[:*?"<>|\p{Cntrl}]")
+    private val forbidden = Regex("""[:*?"<>|\p{Cntrl}]""")
     private val spaces = Regex("\s+")
     private val underscores = Regex("_+")
 
@@ -26,7 +26,6 @@ object FilenameRenderer {
         put("year", date.year.toString())
         put("month", "%02d".format(date.monthValue))
         put("day", "%02d".format(date.dayOfMonth))
-        // {issuer}: preferuj rozpoznaný názov vystavovateľa, inak IČO
         val issuer = e.issuerName?.takeIf { it.isNotBlank() } ?: e.ico.firstOrNull()
         issuer?.let { put("issuer", it) }
         e.ico.firstOrNull()?.let { put("ico", it) }
