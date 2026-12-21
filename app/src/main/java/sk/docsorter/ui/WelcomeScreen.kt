@@ -1,11 +1,5 @@
 package sk.docsorter.ui
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -21,178 +15,76 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
+/** Úvod pri prvom spustení: tri kroky a poznámka o súkromí. */
 @Composable
 fun WelcomeScreen(onStart: () -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    val pulse by rememberInfiniteTransition(label = "welcome_pulse").animateFloat(
-        initialValue = 0.72f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "pulse_alpha",
-    )
-
-    Box(
-        modifier = Modifier
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        cs.primaryContainer.copy(alpha = 0.55f),
-                        cs.background,
-                        cs.surfaceContainerLow,
-                    ),
-                ),
-            )
+            .background(scheme.background)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(horizontal = 22.dp, vertical = 18.dp),
+            .padding(horizontal = 24.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = cs.primaryContainer,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .alpha(pulse)
-                                .clip(CircleShape)
-                                .background(cs.primary),
-                        )
-                        Text(
-                            "Lokálne · Šifrované · Offline OCR",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = cs.onPrimaryContainer,
-                        )
-                    }
-                }
-
-                Text(
-                    "Triedič dokumentov",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = cs.onBackground,
-                )
-                Text(
-                    "Premení PDF a odfotené doklady na prehľadný archív s menami, vystavovateľom a predmetom bez posielania súborov do cloudu.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = cs.onSurfaceVariant,
-                )
-
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, cs.outlineVariant.copy(alpha = 0.65f), RoundedCornerShape(24.dp)),
-                    shape = RoundedCornerShape(24.dp),
-                    color = cs.surfaceContainerLowest,
-                ) {
-                    Column(
-                        modifier = Modifier.padding(20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        AppMark(size = 92.dp)
-                        Text(
-                            "Pripravené na slovenské doklady",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = cs.onSurface,
-                        )
-                        Text(
-                            "Rozpoznáva IČO, IBAN, variabilné symboly, osoby aj predmet z textu.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = cs.onSurfaceVariant,
-                        )
-                    }
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    FeatureRow("01", "Zdieľaj alebo vyber", "PDF, bločky, preukazy aj zmluvy jedným ťuknutím.")
-                    FeatureRow("02", "Skontroluj návrh", "Uprav priečinok, názov alebo osobu pred uložením.")
-                    FeatureRow("03", "Súkromie na 1. mieste", "Index šifrovaný v Keystore, len HTTPS pravidlá.")
-                }
-            }
-
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            Spacer(Modifier.height(56.dp))
+            Text("Triedič dokumentov", style = MaterialTheme.typography.headlineMedium)
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "Prečíta PDF alebo fotku dokumentu, navrhne názov a priečinok a uloží ho tam, kam patrí.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = scheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(36.dp))
+            Step("1", "Vyber priečinok", "Do neho sa budú dokumenty ukladať.")
+            Spacer(Modifier.height(20.dp))
+            Step("2", "Pridaj dokument", "PDF alebo fotku. Aplikácia nič nehľadá sama.")
+            Spacer(Modifier.height(20.dp))
+            Step("3", "Skontroluj návrh", "Kategóriu, priečinok a názov môžeš pred uložením upraviť.")
+            Spacer(Modifier.height(32.dp))
+            HorizontalDivider(color = scheme.outlineVariant)
+            Spacer(Modifier.height(16.dp))
+            Text(
+                "Dokumenty ostávajú v tomto telefóne. Internet sa používa len na stiahnutie pravidiel triedenia a na kontrolu aktualizácií.",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
             Spacer(Modifier.height(24.dp))
-
-            Button(
-                onClick = onStart,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp),
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = cs.primary,
-                    contentColor = cs.onPrimary,
-                ),
-            ) {
-                Text("Spustiť aplikáciu", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            }
         }
+        Button(
+            onClick = onStart,
+            modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp).height(52.dp),
+            shape = RoundedCornerShape(10.dp),
+        ) { Text("Začať") }
     }
 }
 
 @Composable
-private fun FeatureRow(step: String, title: String, subtitle: String) {
-    val cs = MaterialTheme.colorScheme
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        color = cs.surfaceContainerLow,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+private fun Step(number: String, title: String, text: String) {
+    val scheme = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Box(
+            Modifier.size(28.dp).border(1.dp, scheme.outline, RoundedCornerShape(6.dp)),
+            contentAlignment = Alignment.Center,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(cs.primaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    step,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = cs.onPrimaryContainer,
-                )
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
-                Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
-            }
+            Text(number, style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace))
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
         }
     }
 }
