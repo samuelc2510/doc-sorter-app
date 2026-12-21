@@ -52,7 +52,7 @@ class Updater(private val ctx: Context, private val client: OkHttpClient) {
             if (resp.code == 404) return null
             if (!resp.isSuccessful) error("HTTP ${resp.code}")
             val body = resp.body?.string() ?: return null
-            val rel = json.decodeFromString<GhRelease>(body)
+            val rel = json.decodeFromString(GhRelease.serializer(), body)
             val apk = rel.assets.firstOrNull { it.name.endsWith(".apk") && isTrustedHttpsUrl(it.url) } ?: return null
             val notes = (rel.body ?: "").lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: ""
             return UpdateInfo(rel.tag.removePrefix("v"), notes, apk.url, rel.page)
@@ -83,7 +83,7 @@ class Updater(private val ctx: Context, private val client: OkHttpClient) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context, intent: Intent) {
                 if (intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L) != id) return
-                ctx.unregisterReceiver(this)
+                runCatching { ctx.unregisterReceiver(this) }
                 val ok = dm.query(DownloadManager.Query().setFilterById(id)).use { cur ->
                     cur.moveToFirst() &&
                         cur.getInt(cur.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)) == DownloadManager.STATUS_SUCCESSFUL
@@ -92,7 +92,7 @@ class Updater(private val ctx: Context, private val client: OkHttpClient) {
             }
         }
         ContextCompat.registerReceiver(
-            ctx, receiver, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), ContextCompat.RECEIVER_EXPORTED,
+            ctx, receiver, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         return "Sťahujem aktualizáciu… po stiahnutí sa otvorí inštalácia."
     }

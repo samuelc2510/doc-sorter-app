@@ -160,6 +160,31 @@ class RuleEngineTest {
         assertTrue(isNewerVersion("1.0.1", "1.0.0"))
     }
 
+    @Test fun `nazov sa ocisti od lomitok zakazanych znakov a medzier`() {
+        assertEquals("a-bc_d", FilenameRenderer.sanitize("a/b:c  d"))
+        val ctx = mapOf("year" to "2024", "vs" to "123")
+        // chýbajúca hodnota ({issuer}) sa vynechá a oddeľovače sa zlúčia
+        assertEquals("2024_123.pdf", FilenameRenderer.renderFileName("{year}_{issuer}_{vs}", ctx, "pdf"))
+    }
+
+    @Test fun `meno sa rozpozna len za stitkom a s velkym pismenom`() {
+        val raw = "Meno a priezvisko: Ján Novák\nAdresát je povinný zaplatiť do 15 dní"
+        val e = EntityExtractor().extract(TextNormalizer.normalize(raw), raw)
+        assertEquals(listOf("Ján Novák"), e.personNames)
+    }
+
+    @Test fun `meno za titulom nezoberie slova navyse`() {
+        val raw = "Ing. Jozef Novák je ďalej zodpovedný"
+        val e = EntityExtractor().extract(TextNormalizer.normalize(raw), raw)
+        assertEquals(listOf("Jozef Novák"), e.personNames)
+    }
+
+    @Test fun `nazov firmy sa orezi za ico aj s velkymi pismenami`() {
+        val raw = "Dodávateľ: ACME s.r.o.  IČO: 12 345 678"
+        val e = EntityExtractor().extract(TextNormalizer.normalize(raw), raw)
+        assertEquals("ACME s.r.o.", e.issuerName)
+    }
+
     private fun assertThrows(block: () -> Unit) {
         val failed = try { block(); false } catch (e: RulesValidationException) { true }
         assertTrue(failed, "Očakávala sa RulesValidationException")

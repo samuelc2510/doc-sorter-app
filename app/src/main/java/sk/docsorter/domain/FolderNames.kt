@@ -11,7 +11,6 @@ object FolderNames {
 
     fun clean(name: String): String = prettify(stripNumbering(name))
 
-    /** Kľúč na porovnanie existujúceho priečinka s novým (bez čísla, diakritiky a veľkosti písmen). */
     /**
      * Odstráni segmenty, ktoré opakujú názov rodiča (aj bez čísla/diakritiky): koreň "Dokumenty" + cesta
      * "Dokumenty/Financie" -> ["Financie"]; "Faktury/Faktury" -> ["Faktury"]. Zabraňuje vnoreným duplicitám.
@@ -28,5 +27,6 @@ object FolderNames {
         return out
     }
 
+    /** Kľúč na porovnanie existujúceho priečinka s novým (bez čísla, diakritiky a veľkosti písmen). */
     fun key(name: String): String = TextNormalizer.normalize(clean(name))
 }

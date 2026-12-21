@@ -9,6 +9,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
+import okhttp3.Response
 import sk.docsorter.domain.RulesConfig
 
 enum class RulesOrigin { NETWORK, CACHE_NOT_MODIFIED, CACHE, ASSETS }
@@ -34,7 +35,7 @@ class FileRulesCache(private val dir: File) : RulesCache {
     init { dir.mkdirs() }
 
     private fun meta() = Properties().apply {
-        if (metaFile.exists()) metaFile.inputStream().use(::load)
+        if (metaFile.exists()) metaFile.inputStream().use { load(it) }
     }
 
     private fun saveMeta(p: Properties) {
@@ -96,8 +97,7 @@ class RulesRepository(
         RulesLoadResult(RulesValidator.parse(assetsJson()), RulesOrigin.ASSETS, warning)
     }
 
-    private fun fetch(sendEtag: Boolean): Fetch = run {
-        try {
+    private fun fetch(sendEtag: Boolean): Fetch {
         val parsed = url.toHttpUrlOrNull()
         if (parsed == null || !parsed.isHttps || parsed.host !in ALLOWED_HOSTS) {
             return Fetch.Failed("Neplatný alebo nebezpečný URL zdroj")
@@ -105,31 +105,28 @@ class RulesRepository(
         val request = Request.Builder().url(parsed).apply {
             if (sendEtag) cache.etag?.let { header("If-None-Match", it) }
         }.build()
-        client.newCall(request).execute().use { resp ->
-            when {
-                resp.code == 304 -> Fetch.NotModified
-                !resp.isSuccessful -> Fetch.Failed("HTTP ${resp.code}")
-                else -> {
-                    val source = resp.body!!.source()
-                    source.request(RulesValidator.MAX_JSON_BYTES + 1L)
-                    if (source.buffer.size > RulesValidator.MAX_JSON_BYTES) {
-                        Fetch.Failed("Odpoveď je príliš veľká")
-                    } else {
-                        val text = source.buffer.readUtf8()
-                        val config = RulesValidator.parse(text) // validácia PRED prepísaním cache
-                        cache.writeRules(text)
-                        cache.etag = resp.header("ETag")
-                        cache.lastFetchEpochMs = clock()
-                        Fetch.Fresh(config)
-                    }
-                }
-            }
+        return try {
+            client.newCall(request).execute().use { resp -> readResponse(resp) }
+        } catch (e: IOException) {
+            Fetch.Failed("Sieť nedostupná")
+        } catch (e: RulesValidationException) {
+            Fetch.Failed("Neplatné pravidlá: ${e.message}")
         }
-    } catch (e: IOException) {
-        Fetch.Failed("Sieť nedostupná")
-    } catch (e: RulesValidationException) {
-        Fetch.Failed("Neplatné pravidlá: ${e.message}")
     }
+
+    private fun readResponse(resp: Response): Fetch {
+        if (resp.code == 304) return Fetch.NotModified
+        if (!resp.isSuccessful) return Fetch.Failed("HTTP ${resp.code}")
+        val body = resp.body ?: return Fetch.Failed("Prázdna odpoveď")
+        val source = body.source()
+        source.request(RulesValidator.MAX_JSON_BYTES + 1L)
+        if (source.buffer.size > RulesValidator.MAX_JSON_BYTES) return Fetch.Failed("Odpoveď je príliš veľká")
+        val text = source.buffer.readUtf8()
+        val config = RulesValidator.parse(text) // validácia PRED prepísaním cache
+        cache.writeRules(text)
+        cache.etag = resp.header("ETag")
+        cache.lastFetchEpochMs = clock()
+        return Fetch.Fresh(config)
     }
 
     companion object {

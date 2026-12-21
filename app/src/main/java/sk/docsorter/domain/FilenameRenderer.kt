@@ -9,10 +9,10 @@ import java.time.LocalDate
  * Chýbajúce hodnoty sa vynechajú a oddeľovače sa zlúčia.
  */
 object FilenameRenderer {
-    private val placeholder = Regex("\{([a-z_]+)\}")
-    private val slashes = Regex("[\\/]")
+    private val placeholder = Regex("""\{([a-z_]+)\}""")
+    private val slashes = Regex("""[\\/]""")
     private val forbidden = Regex("""[:*?"<>|\p{Cntrl}]""")
-    private val spaces = Regex("\s+")
+    private val spaces = Regex("""\s+""")
     private val underscores = Regex("_+")
 
     fun context(

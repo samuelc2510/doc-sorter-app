@@ -47,22 +47,16 @@ class EntityExtractor(private val custom: Map<String, Regex> = emptyMap()) {
         val found = mutableListOf<String>()
         val lines = rawText.lines().map { it.trim() }.filter { it.isNotEmpty() }
 
-        val labelRegex = Regex(
-            """(?i)\b(?:meno(?:\s+a\s+priezvisko)?|adres[aá]t|poistenec|pacient|klient|odberate[lľ]|zamestnanec|žiadate[lľ]| podpis(?:ujúci)?)\s*:?\s*([A-ZÁČĎÉÍĽĹŇÓÔŔŠŤÚÝŽ][a-záčďéíľĺňóôŕšťúýž]+(?:\s+[A-ZÁČĎÉÍĽĹŇÓÔŔŠŤÚÝŽ][a-záčďéíľĺňóôŕšťúýž]+){1,2})"""
-        )
         for (line in lines) {
-            labelRegex.findAll(line).forEach { m ->
+            PERSON_LABEL.findAll(line).forEach { m ->
                 val cand = tidyPersonName(m.groupValues[1])
                 if (isLikelyPersonName(cand)) found.add(cand)
             }
         }
 
         // Fallback: titul + Meno Priezvisko (napr. Ing. Jozef Novák, MUDr. Jana Kováčová)
-        val titleRegex = Regex(
-            """\b(?:Bc\.|Mgr\.|Ing\.|JUDr\.|MUDr\.|MVDr\.|PhDr\.|RNDr\.|PaedDr\.|Prof\.|Doc\.)\s+([A-ZÁČĎÉÍĽĹŇÓÔŔŠŤÚÝŽ][a-záčďéíľĺňóôŕšťúýž]+(?:\s+[A-ZÁČĎÉÍĽĹŇÓÔŔŠŤŤÚÝŽa-záčďéíľĺňóôŕšťúýž]+){1,2})""".replace("ŤŤ", "Ť")
-        )
         for (line in lines.take(40)) {
-            titleRegex.findAll(line).forEach { m ->
+            PERSON_TITLE.findAll(line).forEach { m ->
                 val cand = tidyPersonName(m.groupValues[1])
                 if (isLikelyPersonName(cand)) found.add(cand)
             }
@@ -73,10 +67,10 @@ class EntityExtractor(private val custom: Map<String, Regex> = emptyMap()) {
 
     private fun extractIssuerName(rawText: String): String? {
         val lines = rawText.lines().map { it.trim() }.filter { it.length in 3..90 }
-        val companySuffix = Regex("""(?i)\b(s\.\s*r\.\s*o\.?|a\.\s*s\.?|k\.\s*s\.?|v\.\s*o\.\s*s\.?|n\.\s*o\.?|spol\.\s*s\s*r\.\s*o\.?)\b""")
         for (line in lines.take(15)) {
-            if (companySuffix.containsMatchIn(line)) {
-                val cleaned = line.replace(Regex("""(?i)\b(i[čc]o|di[čc]|i[čc]\s*dph|iban|tel\.?|e-?mail).*$"""), "")
+            if (COMPANY_SUFFIX.containsMatchIn(line)) {
+                val cleaned = ISSUER_TAIL.replace(line, "")
+                    .let { ISSUER_LABEL.replace(it, "") }
                     .trim(' ', ',', '-', ':')
                 if (cleaned.length >= 3) return cleaned.take(60)
             }
@@ -92,9 +86,8 @@ class EntityExtractor(private val custom: Map<String, Regex> = emptyMap()) {
 
     private fun extractSubject(rawText: String, normalized: String): String? {
         val lines = rawText.lines().map { it.trim() }.filter { it.isNotEmpty() }
-        val vecRegex = Regex("""(?i)^(?:vec|predmet|oh[lľ]adom|t[eé]ma|popis)\s*:?\s*(.+)$""")
         for (line in lines.take(35)) {
-            val m = vecRegex.find(line)
+            val m = SUBJECT_LINE.find(line)
             if (m != null) {
                 val v = m.groupValues[1].trim().trimEnd('.', ';')
                 if (v.length >= 3) return v.take(80)
@@ -105,7 +98,7 @@ class EntityExtractor(private val custom: Map<String, Regex> = emptyMap()) {
             "faktura" to "Faktura",
             "vyuctovanie" to "Vyuctovanie",
             "upomienka" to "Upomienka",
-            " poistna zmluva" to "Poistna zmluva",
+            "poistna zmluva" to "Poistna zmluva",
             "zmluva" to "Zmluva",
             "rozhodnutie" to "Rozhodnutie",
             "predvolanie" to "Predvolanie",
@@ -115,13 +108,13 @@ class EntityExtractor(private val custom: Map<String, Regex> = emptyMap()) {
             "pokladnicny doklad" to "Pokladnicny doklad",
         )
         for ((needle, label) in hints) {
-            if (normalized.contains(needle.trim())) return label
+            if (normalized.contains(needle)) return label
         }
         return null
     }
 
     private fun tidyPersonName(s: String): String =
-        s.replace(Regex("""\s+"""), " ").trim()
+        BLANKS.replace(s, " ").trim()
 
     private fun isLikelyPersonName(s: String): Boolean {
         val parts = s.split(' ')
@@ -145,9 +138,28 @@ class EntityExtractor(private val custom: Map<String, Regex> = emptyMap()) {
     private fun Regex.values(text: String, map: (String) -> String): List<String> =
         findAll(text).map { map(it.groupValues[1]) }.filter { it.isNotEmpty() }.distinct().toList()
 
-    private fun tidyCase(s: String) = s.uppercase().replace(Regex("""\s+"""), " ").trim()
+    private fun tidyCase(s: String) = BLANKS.replace(s.uppercase(), " ").trim()
 
     companion object {
+        private const val CAP = "A-ZÁČĎÉÍĽĹŇÓÔŔŠŤÚÝŽ"
+        private const val LOW = "a-záäčďéíľĺňóôŕšťúýž"
+        private const val NAME = "[$CAP][$LOW]+"
+
+        /** Štítok sa porovnáva bez ohľadu na veľkosť písmen, samotné meno musí začínať veľkým písmenom. */
+        private val PERSON_LABEL = Regex(
+            """(?iu:\b(?:meno(?:\s+a\s+priezvisko)?|adres[aá]t|poistenec|pacient|klient|odberate[lľ]|zamestnanec|žiadate[lľ]|podpisuj[uú]ci|podpis)\s*:?\s*)($NAME(?:\s+$NAME){1,2})""",
+        )
+        private val PERSON_TITLE = Regex(
+            """\b(?:Bc\.|Mgr\.|Ing\.|JUDr\.|MUDr\.|MVDr\.|PhDr\.|RNDr\.|PaedDr\.|Prof\.|Doc\.)\s+($NAME\s+$NAME(?:-$NAME)?)""",
+        )
+        private val COMPANY_SUFFIX = Regex(
+            """(?i)\b(s\.\s*r\.\s*o\.?|a\.\s*s\.?|k\.\s*s\.?|v\.\s*o\.\s*s\.?|n\.\s*o\.?)(?=\s|,|$)""",
+        )
+        private val ISSUER_TAIL = Regex("""(?iu)\b(i[čc]o|di[čc]|i[čc]\s*dph|iban|tel\.?|e-?mail)\b.*$""")
+        private val ISSUER_LABEL = Regex("""(?iu)^(?:dod[aá]vate[lľ]|vystavil|pred[aá]vaj[uú]ci)\s*:\s*""")
+        private val SUBJECT_LINE = Regex("""(?iu)^(?:vec|predmet|oh[lľ]adom|t[eé]ma|popis)\b(?:\s*:\s*|\s+)(.+)$""")
+        private val BLANKS = Regex("""\s+""")
+
         fun fromConfig(config: RulesConfig): EntityExtractor = EntityExtractor(
             config.globalExtractors.mapNotNull { (k, p) -> SafeRegex.compileOrNull(p)?.let { k to it } }.toMap(),
         )

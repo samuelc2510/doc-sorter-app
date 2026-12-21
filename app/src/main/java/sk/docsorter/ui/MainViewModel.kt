@@ -102,7 +102,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val mover = DocumentMover(ctx)
     private val incoming = IncomingStore(ctx)
     private val extractor = TextExtractor()
-    private val index = IndexStore(File(ctx.filesDir, "index.json"))
+    // dešifrovanie cez Keystore netreba robiť na hlavnom vlákne pri štarte
+    private val index by lazy { IndexStore(File(ctx.filesDir, "index.json")) }
     private val peopleStore = PeopleStore(ctx)
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -130,12 +131,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
 
-    init {
-        incoming.clearStale()
-        checkUpdate(silent = true)
-        syncRules() // pravidlá sa pri každom štarte kontrolujú na GitHube (ETag = lacné)
-    }
-
     private fun rootDoc(): DocumentFile? =
         folders.rootUri?.takeIf { folders.hasPermission(it) }?.let(mover::root)
 
@@ -146,6 +141,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         folders.rootUri = uri
         _state.update { it.copy(rootName = rootDoc()?.name) }
         searchJob?.cancel()
+        listJob?.cancel()
         _files.value = FilesState()
     }
 
@@ -491,5 +487,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
         }
+    }
+
+    init {
+        incoming.clearStale()
+        checkUpdate(silent = true)
+        syncRules() // pravidlá sa pri každom štarte kontrolujú na GitHube (ETag = lacné)
     }
 }
