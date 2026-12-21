@@ -27,6 +27,7 @@ import sk.docsorter.data.IncomingDoc
 import sk.docsorter.data.IncomingStore
 import sk.docsorter.data.IndexEntry
 import sk.docsorter.data.IndexStore
+import sk.docsorter.data.PeopleStore
 import sk.docsorter.data.RulesOrigin
 import sk.docsorter.data.RulesRepository
 import sk.docsorter.data.SearchHit
@@ -38,6 +39,9 @@ import sk.docsorter.data.Updater
 import sk.docsorter.domain.ClassificationStatus
 import sk.docsorter.domain.FilenameRenderer
 import sk.docsorter.domain.LinkKey
+import sk.docsorter.domain.Person
+import sk.docsorter.domain.PersonMatcher
+import sk.docsorter.domain.PersonPlacement
 import sk.docsorter.domain.RuleEngine
 import sk.docsorter.domain.TextNormalizer
 import sk.docsorter.domain.isNewerVersion
@@ -54,6 +58,9 @@ data class Proposal(
     val folder: String,
     val newName: String,
     val keys: List<LinkKey>,
+    val person: String? = null,
+    val issuer: String? = null,
+    val subject: String? = null,
     val related: List<String>,
 )
 
@@ -64,6 +71,8 @@ data class UiState(
     val processing: Int = 0,
     val proposals: List<Proposal> = emptyList(),
     val deleteOriginal: Boolean = true,
+    val people: List<Person> = emptyList(),
+    val personPlacement: PersonPlacement = PersonPlacement.END,
     val showWelcome: Boolean = false,
     val appVersion: String = "",
     val update: UpdateInfo? = null,
@@ -94,6 +103,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val incoming = IncomingStore(ctx)
     private val extractor = TextExtractor()
     private val index = IndexStore(File(ctx.filesDir, "index.json"))
+    private val peopleStore = PeopleStore(ctx)
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
@@ -112,6 +122,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         UiState(
             rootName = rootDoc()?.name,
             deleteOriginal = folders.deleteOriginal,
+            people = peopleStore.people,
+            personPlacement = peopleStore.placement,
             showWelcome = !folders.onboardingDone,
             appVersion = updater.currentVersion(),
         ),
@@ -177,6 +189,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(deleteOriginal = value) }
     }
 
+    fun setPeople(list: List<Person>) {
+        peopleStore.people = list
+        _state.update { it.copy(people = list) }
+    }
+
+    fun setPersonPlacement(placement: PersonPlacement) {
+        peopleStore.placement = placement
+        _state.update { it.copy(personPlacement = placement) }
+    }
+
     fun syncRules() {
         viewModelScope.launch { loadRules(force = true) }
     }
@@ -232,9 +254,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val name = doc.displayName
         val text = extractor.extract(doc.file, doc.mime)
         val r = eng.classify(text)
+        val matchedPerson = PersonMatcher.find(TextNormalizer.normalize(text), _state.value.people)?.display
+            ?: r.entities.personNames.firstOrNull()
         val rc = FilenameRenderer.context(r.entities, name, docSubtype = r.matchedKeywords.firstOrNull())
         val ext = doc.extension
         val keepName = if (name.contains('.')) name else "$name.$ext"
+        val baseFolder = FilenameRenderer.renderFolder(r.targetFolderTemplate, rc).ifEmpty { "00_Nezaradene" }
+        val personSeg = matchedPerson?.let { FilenameRenderer.sanitize(it).replace('_', ' ') }
+        val finalFolder = when (_state.value.personPlacement) {
+            PersonPlacement.OFF -> baseFolder
+            PersonPlacement.END -> if (personSeg != null) "$baseFolder/$personSeg" else baseFolder
+            PersonPlacement.TOP -> if (personSeg != null) "$personSeg/$baseFolder" else baseFolder
+        }
         return Proposal(
             id = UUID.randomUUID().toString(),
             name = name,
@@ -242,9 +273,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             reason = r.reviewReason,
             category = listOfNotNull(r.category, r.subcategory).joinToString(" / ").ifEmpty { null },
             ruleId = r.rule?.id,
-            folder = FilenameRenderer.renderFolder(r.targetFolderTemplate, rc).ifEmpty { "00_Nezaradene" },
+            folder = finalFolder,
             newName = r.filenameTemplate?.let { FilenameRenderer.renderFileName(it, rc, ext) } ?: keepName,
             keys = r.linkKeys,
+            person = matchedPerson,
+            issuer = r.entities.issuerName,
+            subject = r.entities.subject,
             related = index.findRelated(r.linkKeys).map { it.path },
         )
     }
@@ -301,6 +335,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     ruleId = p.ruleId,
                     movedAtEpochMs = System.currentTimeMillis(),
                     keys = p.keys.map { StoredKey(it.type.key, it.value) },
+                    person = p.person,
                 ),
             )
             _state.update { s -> s.copy(proposals = s.proposals.filterNot { it.id == id }) }
@@ -376,6 +411,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun collapseAll() = _files.update { it.copy(expanded = emptySet(), highlightId = null) }
+
+    fun cleanEmptyFolders() {
+        val tree = treeUri() ?: return
+        viewModelScope.launch {
+            val count = withContext(Dispatchers.IO) { browser.deleteEmptyFolders(tree, browser.rootDocumentId(tree)) }
+            post("Zmazaných prázdnych priečinkov: $count")
+            loadFiles()
+        }
+    }
 
     fun consumeReveal() = _files.update { it.copy(revealId = null) }
 

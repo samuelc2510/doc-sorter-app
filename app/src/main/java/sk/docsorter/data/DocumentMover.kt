@@ -12,14 +12,19 @@ class DocumentMover(private val ctx: Context) {
 
     fun root(uri: Uri): DocumentFile? = DocumentFile.fromTreeUri(ctx, uri)
 
-    private fun ensureFolder(root: DocumentFile, path: String): DocumentFile {
+    /**
+     * Vráti cieľový priečinok a jeho cestu relatívne ku koreňu. Segmenty, ktoré opakujú názov rodiča
+     * (Dokumenty/Dokumenty, Inbox/Inbox), sa preskočia, takže sa nevytvárajú vnorené duplicity.
+     */
+    private fun ensureFolder(root: DocumentFile, path: String): Pair<DocumentFile, String> {
+        val segments = FolderNames.relativeSegments(root.name ?: "", path.split('/'))
         var cur = root
-        path.split('/').filter { it.isNotBlank() }.forEach { seg ->
+        for (seg in segments) {
             cur = findDir(cur, seg)
                 ?: cur.createDirectory(seg)
                 ?: error("Nepodarilo sa vytvoriť priečinok $seg")
         }
-        return cur
+        return cur to segments.joinToString("/")
     }
 
     /** Existujúci priečinok sa použije aj vtedy, keď sa líši len číslovaním/veľkosťou písmen. */
@@ -31,7 +36,7 @@ class DocumentMover(private val ctx: Context) {
 
     /** Uloží súbor do cieľového priečinka (vytvorí podpriečinky, ošetrí kolízie) a overí veľkosť. */
     fun store(source: File, mime: String, root: DocumentFile, folderPath: String, fileName: String): String {
-        val dir = ensureFolder(root, folderPath)
+        val (dir, relPath) = ensureFolder(root, folderPath)
         val finalName = FilenameRenderer.resolveCollision(fileName) { dir.findFile(it) != null }
         val dest = dir.createFile(mime, finalName) ?: error("Nepodarilo sa vytvoriť cieľový súbor")
         try {
@@ -43,7 +48,8 @@ class DocumentMover(private val ctx: Context) {
             dest.delete()
             throw e
         }
-        return folderPath.trim('/') + "/" + (dest.name ?: finalName)
+        val name = dest.name ?: finalName
+        return if (relPath.isEmpty()) name else "$relPath/$name"
     }
 
     /** Best effort: originál sa zmaže len po úspešnom uložení; ak to zdroj nedovolí, ostane. */

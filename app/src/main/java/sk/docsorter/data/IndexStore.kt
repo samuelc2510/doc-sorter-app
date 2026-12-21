@@ -9,7 +9,7 @@ import sk.docsorter.domain.LinkKey
 @Serializable
 data class StoredKey(val type: String, val value: String)
 
-/** Záznam o presunutom dokumente (audit log + väzbové kľúče). Ukladá sa len lokálne. */
+/** Záznam o presunutom dokumente (audit log + väzbové kľúče). Ukladá sa len lokálne a šifrovane. */
 @Serializable
 data class IndexEntry(
     val path: String,
@@ -18,20 +18,25 @@ data class IndexEntry(
     val ruleId: String?,
     val movedAtEpochMs: Long,
     val keys: List<StoredKey>,
+    val person: String? = null,
 )
 
 class IndexStore(private val file: File) {
     private val json = Json { ignoreUnknownKeys = true }
     private val entries: MutableList<IndexEntry> = runCatching {
-        if (file.exists()) json.decodeFromString(ListSerializer(IndexEntry.serializer()), file.readText()) else emptyList()
+        val raw = LocalVaultCrypto.readDecryptedText(file)
+        if (!raw.isNullOrBlank()) {
+            json.decodeFromString(ListSerializer(IndexEntry.serializer()), raw)
+        } else {
+            emptyList()
+        }
     }.getOrDefault(emptyList()).toMutableList()
 
     @Synchronized
     fun add(entry: IndexEntry) {
         entries.add(entry)
-        val tmp = File(file.parentFile, file.name + ".tmp")
-        tmp.writeText(json.encodeToString(ListSerializer(IndexEntry.serializer()), entries.toList()))
-        if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
+        val encoded = json.encodeToString(ListSerializer(IndexEntry.serializer()), entries.toList())
+        LocalVaultCrypto.writeEncryptedText(file, encoded)
     }
 
     @Synchronized

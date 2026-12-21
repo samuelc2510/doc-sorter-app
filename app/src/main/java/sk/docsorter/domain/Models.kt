@@ -53,6 +53,12 @@ data class ExtractedEntities(
     val caseNumbers: List<String> = emptyList(),
     /** EČV alebo VIN (veľkými písmenami, bez medzier). */
     val vehicleKeys: List<String> = emptyList(),
+    /** Rozpoznané mená osôb (napr. adresát, poistenec, pacient, podpisujúci). */
+    val personNames: List<String> = emptyList(),
+    /** Názov vystavovateľa / firmy / úradu / predajcu (ak sa podarí rozpoznať z textu). */
+    val issuerName: String? = null,
+    /** Stručný predmet / „ohľadom čoho je to“ (napr. Vec:, Predmet:, Faktúra za..., poistná zmluva). */
+    val subject: String? = null,
 )
 
 // ---------- Väzby ----------
@@ -63,11 +69,12 @@ enum class LinkKeyType(val key: String) {
     VARIABLE_SYMBOL("variable_symbol"),
     CONTRACT_NUMBER("contract_number"),
     CASE_NUMBER("case_number"),
-    VEHICLE("vehicle");
+    VEHICLE("vehicle"),
+    PERSON("person");
 
     companion object {
         // Názvy väzieb z JSON pravidiel -> typ kľúča, ktorý vieme extrahovať z textu.
-        // Neznáme názvy (uctovne_obdobie, osoba, …) sa ignorujú.
+        // Neznáme názvy (uctovne_obdobie, …) sa ignorujú.
         private val aliases: Map<String, LinkKeyType> = listOf(
             "dodavatel", "zamestnavatel", "poistovna", "protistrana", "predajca", "dodavatel_energii",
             "urad", "danovy_urad", "sud_exekutor", "lekar_zariadenie", "skola", "zdravotna_poistovna",
@@ -78,6 +85,11 @@ enum class LinkKeyType(val key: String) {
             "spisova_znacka" to CASE_NUMBER,
             "vozidlo_ecv" to VEHICLE,
             "vin" to VEHICLE,
+            "osoba" to PERSON,
+            "meno" to PERSON,
+            "adresat" to PERSON,
+            "poistenec" to PERSON,
+            "pacient" to PERSON,
         )
 
         fun fromKey(key: String): LinkKeyType? {
@@ -109,6 +121,7 @@ fun ExtractedEntities.linkKeys(types: Collection<LinkKeyType>): List<LinkKey> =
             LinkKeyType.CONTRACT_NUMBER -> contractNumbers
             LinkKeyType.CASE_NUMBER -> caseNumbers
             LinkKeyType.VEHICLE -> vehicleKeys
+            LinkKeyType.PERSON -> personNames
         }
         values.map { LinkKey(type, it) }
     }.distinct()

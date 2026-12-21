@@ -64,7 +64,7 @@ class RuleEngine(
 
     fun classify(rawText: String): ClassificationResult {
         val text = TextNormalizer.normalize(rawText)
-        val entities = extractor.extract(text)
+        val entities = extractor.extract(text, rawText)
 
         if (text.length < MIN_TEXT_LENGTH) {
             return fallback(entities, "Text je prázdny alebo nečitateľný (skontroluj sken)")

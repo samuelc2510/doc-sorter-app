@@ -12,5 +12,21 @@ object FolderNames {
     fun clean(name: String): String = prettify(stripNumbering(name))
 
     /** Kľúč na porovnanie existujúceho priečinka s novým (bez čísla, diakritiky a veľkosti písmen). */
+    /**
+     * Odstráni segmenty, ktoré opakujú názov rodiča (aj bez čísla/diakritiky): koreň "Dokumenty" + cesta
+     * "Dokumenty/Financie" -> ["Financie"]; "Faktury/Faktury" -> ["Faktury"]. Zabraňuje vnoreným duplicitám.
+     */
+    fun relativeSegments(rootName: String, segments: List<String>): List<String> {
+        val out = mutableListOf<String>()
+        var parent = rootName
+        for (seg in segments) {
+            if (seg.isBlank()) continue
+            if (key(seg) == key(parent)) continue
+            out += seg
+            parent = seg
+        }
+        return out
+    }
+
     fun key(name: String): String = TextNormalizer.normalize(clean(name))
 }

@@ -3,15 +3,16 @@ package sk.docsorter.domain
 import java.time.LocalDate
 
 /**
- * Placeholdery: {date} {year} {month} {day} {issuer} {ico} {variable_symbol}|{vs} {contract_number}|{contract}
- * {case_number}|{case} {iban_sk}|{iban} {doc_subtype} {original}
+ * Placeholdery: {date} {year} {month} {day} {issuer} {person} {topic}|{subject} {ico}
+ * {variable_symbol}|{vs} {contract_number}|{contract} {case_number}|{case} {iban_sk}|{iban}
+ * {doc_subtype} {original}
  * Chýbajúce hodnoty sa vynechajú a oddeľovače sa zlúčia.
  */
 object FilenameRenderer {
-    private val placeholder = Regex("\\{([a-z_]+)\\}")
-    private val slashes = Regex("[\\\\/]")
-    private val forbidden = Regex("[:*?\"<>|\\p{Cntrl}]")
-    private val spaces = Regex("\\s+")
+    private val placeholder = Regex("\{([a-z_]+)\}")
+    private val slashes = Regex("[\\/]")
+    private val forbidden = Regex("[:*?"<>|\p{Cntrl}]")
+    private val spaces = Regex("\s+")
     private val underscores = Regex("_+")
 
     fun context(
@@ -25,8 +26,15 @@ object FilenameRenderer {
         put("year", date.year.toString())
         put("month", "%02d".format(date.monthValue))
         put("day", "%02d".format(date.dayOfMonth))
-        // {issuer}: bez rozpoznania názvu firmy sa použije IČO vystavovateľa
-        e.ico.firstOrNull()?.let { put("ico", it); put("issuer", it) }
+        // {issuer}: preferuj rozpoznaný názov vystavovateľa, inak IČO
+        val issuer = e.issuerName?.takeIf { it.isNotBlank() } ?: e.ico.firstOrNull()
+        issuer?.let { put("issuer", it) }
+        e.ico.firstOrNull()?.let { put("ico", it) }
+        e.personNames.firstOrNull()?.let { put("person", it) }
+        e.subject?.takeIf { it.isNotBlank() }?.let {
+            put("subject", it)
+            put("topic", it)
+        }
         e.variableSymbols.firstOrNull()?.let { put("vs", it); put("variable_symbol", it) }
         e.contractNumbers.firstOrNull()?.let { put("contract", it); put("contract_number", it) }
         e.caseNumbers.firstOrNull()?.let { put("case", it); put("case_number", it) }

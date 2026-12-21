@@ -32,7 +32,7 @@ class TreeBrowser(private val ctx: Context) {
 
     fun rootDocumentId(tree: Uri): String = DocumentsContract.getTreeDocumentId(tree)
 
-    fun list(tree: Uri, parentDocId: String, parentPath: String): List<DocEntry> {
+    fun list(tree: Uri, parentDocId: String, parentPath: String, includeHidden: Boolean = false): List<DocEntry> {
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentDocId)
         val projection = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
@@ -46,7 +46,7 @@ class TreeBrowser(private val ctx: Context) {
             while (c.moveToNext()) {
                 val id = c.getString(0) ?: continue
                 val name = c.getString(1) ?: continue
-                if (name.startsWith(".")) continue
+                if (!includeHidden && name.startsWith(".")) continue
                 val mime = c.getString(2) ?: "application/octet-stream"
                 val size = if (c.isNull(3)) 0L else c.getLong(3)
                 val modified = if (c.isNull(4)) 0L else c.getLong(4)
@@ -106,11 +106,34 @@ class TreeBrowser(private val ctx: Context) {
         return SearchResult(hits, false)
     }
 
+    /**
+     * Zmaže prázdne priečinky (aj reťaz vnorených, napr. Inbox/Inbox/Inbox). Skryté súbory sa počítajú ako obsah,
+     * takže priečinok s čímkoľvek vo vnútri ostane. Koreňový priečinok sa nemaže. Vráti počet zmazaných.
+     */
+    suspend fun deleteEmptyFolders(tree: Uri, rootId: String): Int {
+        var deleted = 0
+        suspend fun clean(docId: String): Boolean {
+            currentCoroutineContext().ensureActive()
+            var remaining = 0
+            for (k in list(tree, docId, "", includeHidden = true)) {
+                if (k.isDirectory && clean(k.documentId)) {
+                    val ok = try { DocumentsContract.deleteDocument(ctx.contentResolver, k.uri) } catch (e: Exception) { false }
+                    if (ok) deleted++ else remaining++
+                } else {
+                    remaining++
+                }
+            }
+            return remaining == 0
+        }
+        clean(rootId)
+        return deleted
+    }
+
     private fun metaText(m: IndexEntry): String =
-        (listOfNotNull(m.originalName, m.category) + m.keys.map { it.value }).joinToString(" ")
+        (listOfNotNull(m.originalName, m.category, m.person) + m.keys.map { it.value }).joinToString(" ")
 
     private fun metaSummary(m: IndexEntry): String =
-        (listOfNotNull(m.category) + m.keys.map { "${it.type} ${it.value}" }).joinToString(" · ")
+        (listOfNotNull(m.category, m.person) + m.keys.map { "${it.type} ${it.value}" }).joinToString(" · ")
 
     companion object {
         private const val MAX_DIRS = 3000

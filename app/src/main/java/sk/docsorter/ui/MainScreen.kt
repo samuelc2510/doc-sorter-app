@@ -73,6 +73,8 @@ import sk.docsorter.data.RulesOrigin
 import sk.docsorter.data.UpdateInfo
 import sk.docsorter.data.Updater
 import sk.docsorter.domain.ClassificationStatus
+import sk.docsorter.domain.Person
+import sk.docsorter.domain.PersonPlacement
 
 @Composable
 fun MainScreen(vm: MainViewModel) {
@@ -85,6 +87,7 @@ private fun MainContent(vm: MainViewModel, state: UiState) {
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     var editing by remember { mutableStateOf<Proposal?>(null) }
+    var showPeopleDialog by remember { mutableStateOf(false) }
     var tab by rememberSaveable { mutableStateOf(0) }
     var focusSearch by remember { mutableStateOf(false) }
 

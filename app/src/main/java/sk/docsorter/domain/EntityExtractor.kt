@@ -4,13 +4,17 @@ import java.math.BigInteger
 import java.time.DateTimeException
 import java.time.LocalDate
 
-/** Pracuje nad už NORMALIZOVANÝM textom (TextNormalizer.normalize). */
+/** Pracuje nad už NORMALIZOVANÝM textom (TextNormalizer.normalize) a voliteľne nad pôvodným OCR textom. */
 class EntityExtractor(private val custom: Map<String, Regex> = emptyMap()) {
 
-    fun extract(normalized: String): ExtractedEntities {
+    fun extract(normalized: String, rawText: String = normalized): ExtractedEntities {
         val n = normalized
         val ibanBuiltin = IBAN.values(n) { it.filter { c -> !c.isWhitespace() }.uppercase() }
             .filter { isValidIban(it) }
+        val persons = extractPersonNames(rawText)
+        val issuer = extractIssuerName(rawText)
+        val subject = extractSubject(rawText, n)
+
         return ExtractedEntities(
             ico = ICO.values(n) { it.filter(Char::isDigit) }
                 .orCustom("ico", n) { it.filter(Char::isDigit) },
@@ -33,7 +37,102 @@ class EntityExtractor(private val custom: Map<String, Regex> = emptyMap()) {
                 .orCustom("case_number", n) { tidyCase(it) },
             vehicleKeys = (PLATE.values(n) { it.filter { c -> !c.isWhitespace() }.uppercase() } +
                 VIN.values(n) { it.uppercase() }).distinct(),
+            personNames = persons,
+            issuerName = issuer,
+            subject = subject,
         )
+    }
+
+    private fun extractPersonNames(rawText: String): List<String> {
+        val found = mutableListOf<String>()
+        val lines = rawText.lines().map { it.trim() }.filter { it.isNotEmpty() }
+
+        val labelRegex = Regex(
+            """(?i)(?:meno(?:\s+a\s+priezvisko)?|adres[aá]t|poistenec|pacient|klient|odberate[lľ]|zamestnanec|žiadate[lľ]| podpis(?:ujúci)?)\s*:?\s*([A-ZÁČĎÉÍĽĹŇÓÔŔŠŤÚÝŽ][a-záčďéíľĺňóôŕšťúýž]+(?:\s+[A-ZÁČĎÉÍĽĹŇÓÔŔŠŤÚÝŽ][a-záčďéíľĺňóôŕšťúýž]+){1,2})"""
+        )
+        for (line in lines) {
+            labelRegex.findAll(line).forEach { m ->
+                val cand = tidyPersonName(m.groupValues[1])
+                if (isLikelyPersonName(cand)) found.add(cand)
+            }
+        }
+
+        // Fallback: titul + Meno Priezvisko (napr. Ing. Jozef Novák, MUDr. Jana Kováčová)
+        val titleRegex = Regex(
+            """(?:Bc\.|Mgr\.|Ing\.|JUDr\.|MUDr\.|MVDr\.|PhDr\.|RNDr\.|PaedDr\.|Prof\.|Doc\.)\s+([A-ZÁČĎÉÍĽĹŇÓÔŔŠŤÚÝŽ][a-záčďéíľĺňóôŕšťúýž]+(?:\s+[A-ZÁČĎÉÍĽĹŇÓÔŔŠŤŤÚÝŽa-záčďéíľĺňóôŕšťúýž]+){1,2})""".replace("ŤŤ", "Ť")
+        )
+        for (line in lines.take(40)) {
+            titleRegex.findAll(line).forEach { m ->
+                val cand = tidyPersonName(m.groupValues[1])
+                if (isLikelyPersonName(cand)) found.add(cand)
+            }
+        }
+
+        return found.distinct().take(5)
+    }
+
+    private fun extractIssuerName(rawText: String): String? {
+        val lines = rawText.lines().map { it.trim() }.filter { it.length in 3..90 }
+        val companySuffix = Regex("""(?i)(s\.\s*r\.\s*o\.?|a\.\s*s\.?|k\.\s*s\.?|v\.\s*o\.\s*s\.?|n\.\s*o\.?|spol\.\s*s\s*r\.\s*o\.?)""")
+        for (line in lines.take(15)) {
+            if (companySuffix.containsMatchIn(line)) {
+                val cleaned = line.replace(Regex("""(?i)(i[čc]o|di[čc]|i[čc]\s*dph|iban|tel\.?|e-?mail).*$"""), "")
+                    .trim(' ', ',', '-', ':')
+                if (cleaned.length >= 3) return cleaned.take(60)
+            }
+        }
+        val authority = lines.firstOrNull { l ->
+            val low = TextNormalizer.normalize(l)
+            low.contains("danovy urad") || low.contains("socialna poistovna") ||
+                low.contains("zdravotna poistovna") || low.contains("ministerstvo") ||
+                low.contains("mestsky urad") || low.contains("obecny urad") || low.contains("polic")
+        }
+        return authority?.take(60)
+    }
+
+    private fun extractSubject(rawText: String, normalized: String): String? {
+        val lines = rawText.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val vecRegex = Regex("""(?i)^(?:vec|predmet|oh[lľ]adom|t[eé]ma|popis)\s*:?\s*(.+)$""")
+        for (line in lines.take(35)) {
+            val m = vecRegex.find(line)
+            if (m != null) {
+                val v = m.groupValues[1].trim().trimEnd('.', ';')
+                if (v.length >= 3) return v.take(80)
+            }
+        }
+        // Heuristika pre bežné dokumenty, keď riadok „Vec:“ chýba
+        val hints = listOf(
+            "faktura" to "Faktura",
+            "vyuctovanie" to "Vyuctovanie",
+            "upomienka" to "Upomienka",
+            " poistna zmluva" to "Poistna zmluva",
+            "zmluva" to "Zmluva",
+            "rozhodnutie" to "Rozhodnutie",
+            "predvolanie" to "Predvolanie",
+            "potvrdenie" to "Potvrdenie",
+            "recept" to "Lekarsky predpis",
+            "vykaz" to "Vykaz",
+            "pokladnicny doklad" to "Pokladnicny doklad",
+        )
+        for ((needle, label) in hints) {
+            if (normalized.contains(needle.trim())) return label
+        }
+        return null
+    }
+
+    private fun tidyPersonName(s: String): String =
+        s.replace(Regex("\s+"), " ").trim()
+
+    private fun isLikelyPersonName(s: String): Boolean {
+        val parts = s.split(' ')
+        if (parts.size < 2) return false
+        val low = TextNormalizer.normalize(s)
+        val banned = setOf(
+            "slovenska republika", "danovy urad", "socialna poistovna", "zdravotna poistovna",
+            "variabilny symbol", "cislo zmluvy", "spisova znacka", "datum splatnosti",
+            "celkova suma", "dodavatel", "odberatel", "bankovy ucet",
+        )
+        return low !in banned
     }
 
     /** Vstavané (prísnejšie) extraktory majú prednosť; regex z JSON pravidiel sa použije, ak nič nenašli. */
@@ -46,28 +145,28 @@ class EntityExtractor(private val custom: Map<String, Regex> = emptyMap()) {
     private fun Regex.values(text: String, map: (String) -> String): List<String> =
         findAll(text).map { map(it.groupValues[1]) }.filter { it.isNotEmpty() }.distinct().toList()
 
-    private fun tidyCase(s: String) = s.uppercase().replace(Regex("\\s+"), " ").trim()
+    private fun tidyCase(s: String) = s.uppercase().replace(Regex("\s+"), " ").trim()
 
     companion object {
         fun fromConfig(config: RulesConfig): EntityExtractor = EntityExtractor(
             config.globalExtractors.mapNotNull { (k, p) -> SafeRegex.compileOrNull(p)?.let { k to it } }.toMap(),
         )
 
-        private val ICO = Regex("""\bico\s*:?\s*(\d{2}\s?\d{3}\s?\d{3})\b""")
-        private val DIC = Regex("""\bdic\s*:?\s*(\d{10})\b""")
-        private val IC_DPH = Regex("""\bic\s?dph\s*:?\s*(sk\s?\d{10})\b""")
-        private val IBAN = Regex("""\b((?:sk|cz)\d{2}(?:\s?\d{4}){5})\b""")
-        private val DATE = Regex("""\b(\d{1,2})\.\s?(\d{1,2})\.\s?(\d{4})\b""")
-        private val VS = Regex("""\b(?:variabilny\s+symbol|var\.?\s*symbol|vs)\s*:?\s*(\d{1,10})\b""")
+        private val ICO = Regex("""ico\s*:?\s*(\d{2}\s?\d{3}\s?\d{3})""")
+        private val DIC = Regex("""dic\s*:?\s*(\d{10})""")
+        private val IC_DPH = Regex("""ic\s?dph\s*:?\s*(sk\s?\d{10})""")
+        private val IBAN = Regex("""((?:sk|cz)\d{2}(?:\s?\d{4}){5})""")
+        private val DATE = Regex("""(\d{1,2})\.\s?(\d{1,2})\.\s?(\d{4})""")
+        private val VS = Regex("""(?:variabilny\s+symbol|var\.?\s*symbol|vs)\s*:?\s*(\d{1,10})""")
         private val CONTRACT = Regex(
             """(?:cislo\s+zmluvy|zmluv[a-z]{1,3}\s+c\.?)\s*:?\s*([a-z0-9][a-z0-9/\-]{2,24})"""
         )
         private val CASE_LABELLED = Regex(
             """(?:sp\.?\s?zn\.?|spisova\s+znacka)\s*:?\s*([0-9a-z]{1,6}(?:\s[a-z]{1,4})?\s?\d{1,6}/\d{2,4})"""
         )
-        private val CASE_EX = Regex("""\b(\d{1,3}\s?ex\s?\d{1,6}/\d{2,4})\b""")
-        private val PLATE = Regex("""\b(?:ecv|evc)\s*:?\s*([a-z]{2}\s?\d{3}\s?[a-z]{2})\b""")
-        private val VIN = Regex("""\bvin\s*:?\s*([a-hj-npr-z0-9]{17})\b""")
+        private val CASE_EX = Regex("""(\d{1,3}\s?ex\s?\d{1,6}/\d{2,4})""")
+        private val PLATE = Regex("""(?:ecv|evc)\s*:?\s*([a-z]{2}\s?\d{3}\s?[a-z]{2})""")
+        private val VIN = Regex("""vin\s*:?\s*([a-hj-npr-z0-9]{17})""")
 
         fun isValidIban(iban: String): Boolean {
             if (iban.length < 15) return false

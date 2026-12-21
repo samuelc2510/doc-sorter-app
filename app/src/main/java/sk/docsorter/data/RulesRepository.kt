@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import sk.docsorter.domain.RulesConfig
 
@@ -96,7 +97,11 @@ class RulesRepository(
     }
 
     private fun fetch(sendEtag: Boolean): Fetch = try {
-        val request = Request.Builder().url(url).apply {
+        val parsed = url.toHttpUrlOrNull()
+        if (parsed == null || !parsed.isHttps || parsed.host !in ALLOWED_HOSTS) {
+            return Fetch.Failed("Neplatný alebo nebezpečný URL zdroj")
+        }
+        val request = Request.Builder().url(parsed).apply {
             if (sendEtag) cache.etag?.let { header("If-None-Match", it) }
         }.build()
         client.newCall(request).execute().use { resp ->
@@ -126,6 +131,7 @@ class RulesRepository(
     }
 
     companion object {
+        private val ALLOWED_HOSTS = setOf("raw.githubusercontent.com")
         const val DEFAULT_URL =
             "https://raw.githubusercontent.com/samuelc2510/doc-sorter-rules/rules/sk-official-docs.json"
     }
