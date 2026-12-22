@@ -30,29 +30,32 @@ Bez siete použije cache a potom vstavanú kópiu v `app/src/main/assets/`.
 - `{issuer}` sa zatiaľ plní IČO vystavovateľa (názov firmy sa z textu nerozpoznáva).
 
 ## Poznámky k zostaveniu
-- Projekt je určený pre Gradle 8.7 (AGP 8.5.2). Workflow `build-apk.yml` preto Gradle 8.7 pripína cez `gradle/actions/setup-gradle`;
-  systémový Gradle na GitHub runneri je už 9.x a s týmto AGP nie je podporovaný.
-- Lokálne: `./gradlew assembleDebug`, testy `./gradlew testDebugUnitTest` (wrapper 8.7 je súčasťou projektu).
-- Unit testy bežia s `continue-on-error`, aby pád testu nezablokoval vydanie APK; výsledok vidno v logu kroku „Unit testy“.
+- Gradle Wrapper (8.7) je súčasťou projektu: `./gradlew assembleDebug`, testy `./gradlew testDebugUnitTest`.
+- Workflow `build-apk.yml` je v tvojej verzii (systémový `gradle`, testy s `continue-on-error`).
 - OCR používa balík `com.google.mlkit:text-recognition` (model je zabalený v APK, nesťahuje sa cez Play Services).
   Over na zariadení v lietadlovom režime.
-- Regexy v Kotline píš ako raw reťazce (`"""\s+"""`). V bežnom reťazci je `"\s"` alebo `"\{"` chyba kompilácie „Illegal escape“.
 
 ## Vzhľad
-Ploché, tlmené rozhranie bez dekorácií: papierové pozadie, jedna zelenomodrá akcentová farba (svetlý aj tmavý režim),
-názvy súborov a cesty v neproporcionálnom písme, ikony priečinka/dokumentu kreslené v `ui/Graphics.kt`.
-Tri záložky: **Dokumenty**, **Súbory**, **Nastavenia**. Uvítacia obrazovka sa ukáže pri prvom spustení
-(znovu cez Nastavenia → „Ako aplikácia funguje“).
+Oranžová téma (svetlý aj tmavý režim), uvítacia obrazovka pri prvom spustení (znovu cez Nastavenia → „Ako aplikácia funguje“)
+a ikona „dokument v priečinku s fajkou“ (`res/drawable/ic_launcher_*.xml`, rovnaký motív je v `ui/Graphics.kt`).
+
+## Nastavenia (ozubené koliesko vpravo hore)
+Aktualizácie aplikácie, **osoby** (delenie dokumentov do priečinkov podľa mena a priezviska – vypnuté / v každom priečinku na
+konci / hore pod hlavným priečinkom), ukladanie (cieľový priečinok, mazanie originálu, odstránenie prázdnych priečinkov),
+pravidlá z GitHubu a pomoc. Žltá bodka pri koliesku znamená dostupnú aktualizáciu.
+
+## Priečinky a duplicity
+Cesta sa nikdy nezopakuje s názvom rodiča (`Dokumenty/Dokumenty`, `Inbox/Inbox`) – opakujúce sa segmenty sa preskočia.
+Aplikácia už nevytvára žiadny priečinok `Inbox`. Ak ti po staršej verzii ostali vnorené prázdne priečinky, použi
+Nastavenia → Ukladanie → *Odstrániť prázdne priečinky* (maže len priečinky bez obsahu).
 
 ## Použitie
 1. *Vybrať cieľový priečinok* – napr. `Dokumenty/Doklady` (nie koreň úložiska ani Download – Android ich cez SAF blokuje).
 2. *Pridať dokument* – vyber PDF alebo fotku (aj viac naraz). Aplikácia nič nehľadá sama.
    Dokument môžeš aj zdieľať z inej aplikácie (Zdieľať → Triedič dokumentov).
 3. Skontroluj návrh (kategória, priečinok, názov, väzby) → *Uložiť* / *Upraviť* / *Zahodiť*.
-4. Záložka **Súbory**: strom priečinkov – ťuknutím na priečinok sa rozbalí, ťuknutím na dokument sa otvorí
+4. Záložka **Súbory**: strom priečinkov – ťuknutím na priečinok sa rozbalí (▸/▾), ťuknutím na dokument sa otvorí
    v externej aplikácii, ikona Zdieľať ho pošle ďalej. Vyhľadávanie (aj z úvodnej obrazovky) hľadá vo všetkých
    uložených dokumentoch podľa názvu aj podľa údajov, ktoré si aplikácia zapamätala (kategória, IČO, variabilný symbol,
    číslo zmluvy), bez ohľadu na diakritiku; „zobraziť v strome“ rozbalí cestu k nájdenému dokumentu.
-5. Záložka **Nastavenia**: zmena cieľového priečinka, mazanie originálu po uložení (ak ho zdroj nedovolí zmazať, ostane),
-   zoznam **osôb** (meno + priezvisko) a miesto ich priečinka v ceste (na konci / na začiatku / vôbec), synchronizácia pravidiel
-   a kontrola aktualizácií.
+5. V nastaveniach vypneš/zapneš mazanie originálu po úspešnom uložení (ak ho zdroj nedovolí zmazať, ostane).
