@@ -20,6 +20,7 @@ data class ClassificationResult(
     val matchedKeywords: List<String>,
     val alternatives: List<RuleMatch>,
     val entities: ExtractedEntities,
+    val person: Person? = null,
     val linkKeys: List<LinkKey>,
 ) {
     val category: String? get() = rule?.category
@@ -62,19 +63,20 @@ class RuleEngine(
 ) {
     private val compiled = config.rules.map(::CompiledRule)
 
-    fun classify(rawText: String): ClassificationResult {
+    fun classify(rawText: String, people: List<Person> = emptyList()): ClassificationResult {
         val text = TextNormalizer.normalize(rawText)
-        val entities = extractor.extract(text, rawText)
+        val entities = extractor.extract(text)
+        val person = PersonMatcher.find(text, people)
 
         if (text.length < MIN_TEXT_LENGTH) {
-            return fallback(entities, "Text je prázdny alebo nečitateľný (skontroluj sken)")
+            return fallback(entities, "Text je prázdny alebo nečitateľný (skontroluj sken)", person)
         }
 
         val matches = compiled.mapNotNull { it.evaluate(text) }
             .sortedWith(compareByDescending<RuleMatch> { it.rule.priority }.thenByDescending { it.totalHits })
 
         val best = matches.firstOrNull()
-            ?: return fallback(entities, "Žiadne pravidlo nedosiahlo prah zhody")
+            ?: return fallback(entities, "Žiadne pravidlo nedosiahlo prah zhody", person)
 
         val second = matches.getOrNull(1)
         val ambiguous = second != null &&
@@ -93,10 +95,11 @@ class RuleEngine(
             alternatives = matches.drop(1).take(3),
             entities = entities,
             linkKeys = entities.linkKeys(types),
+            person = person,
         )
     }
 
-    private fun fallback(entities: ExtractedEntities, reason: String) = ClassificationResult(
+    private fun fallback(entities: ExtractedEntities, reason: String, person: Person?) = ClassificationResult(
         rule = null,
         targetFolderTemplate = config.defaultFolder,
         filenameTemplate = null,
@@ -106,6 +109,7 @@ class RuleEngine(
         alternatives = emptyList(),
         entities = entities,
         linkKeys = emptyList(),
+        person = person,
     )
 
     companion object {

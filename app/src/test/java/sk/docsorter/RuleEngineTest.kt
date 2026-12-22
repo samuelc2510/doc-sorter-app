@@ -15,6 +15,9 @@ import sk.docsorter.domain.FilenameRenderer
 import sk.docsorter.domain.FolderNames
 import sk.docsorter.domain.LinkKey
 import sk.docsorter.domain.LinkKeyType
+import sk.docsorter.domain.Person
+import sk.docsorter.domain.PersonMatcher
+import sk.docsorter.domain.PersonPlacement
 import sk.docsorter.domain.RuleEngine
 import sk.docsorter.domain.SafeRegex
 import sk.docsorter.domain.TextNormalizer
@@ -160,29 +163,36 @@ class RuleEngineTest {
         assertTrue(isNewerVersion("1.0.1", "1.0.0"))
     }
 
-    @Test fun `nazov sa ocisti od lomitok zakazanych znakov a medzier`() {
-        assertEquals("a-bc_d", FilenameRenderer.sanitize("a/b:c  d"))
-        val ctx = mapOf("year" to "2024", "vs" to "123")
-        // chýbajúca hodnota ({issuer}) sa vynechá a oddeľovače sa zlúčia
-        assertEquals("2024_123.pdf", FilenameRenderer.renderFileName("{year}_{issuer}_{vs}", ctx, "pdf"))
+    private val household = listOf(Person("Ján", "Novák"), Person("Jana", "Nováková"))
+
+    private fun personIn(text: String) = PersonMatcher.find(TextNormalizer.normalize(text), household)?.display
+
+    @Test fun `osoba sa najde aj v skloňovaných tvaroch`() {
+        assertEquals("Jana Nováková", personIn("Odberateľ: Jana Nováková, Bratislava"))
+        assertEquals("Ján Novák", personIn("Zmluva s Janom Novákom"))
+        assertEquals("Ján Novák", personIn("Pre Jána Nováka"))
+        assertEquals("Ján Novák", personIn("Novák Ján, nar. 1980"))
+        assertNull(personIn("Peter Horváth"))
+        assertNull(personIn("Ján " + "x".repeat(80) + " Novák")) // meno a priezvisko sú príliš ďaleko
     }
 
-    @Test fun `meno sa rozpozna len za stitkom a s velkym pismenom`() {
-        val raw = "Meno a priezvisko: Ján Novák\nAdresát je povinný zaplatiť do 15 dní"
-        val e = EntityExtractor().extract(TextNormalizer.normalize(raw), raw)
-        assertEquals(listOf("Ján Novák"), e.personNames)
+    @Test fun `faktura sa priradi osobe a priecinok ju obsahuje`() {
+        val r = engine.classify(taxInvoice + "\nOdberateľ: Ján Novák", household)
+        assertEquals("Ján Novák", r.person?.display)
+        val ctx = FilenameRenderer.context(r.entities, "scan.pdf", LocalDate.of(2024, 3, 5), person = r.person?.display)
+        val base = FilenameRenderer.renderFolder(r.targetFolderTemplate, ctx)
+        assertEquals(base + "/Ján Novák", FilenameRenderer.withPerson(base, "Ján Novák", PersonPlacement.END))
+        val top = FilenameRenderer.withPerson(base, "Ján Novák", PersonPlacement.TOP)
+        assertEquals("Dokumenty/Ján Novák/" + base.substringAfter("Dokumenty/"), top)
+        assertEquals(base, FilenameRenderer.withPerson(base, "Ján Novák", PersonPlacement.OFF))
+        assertEquals(base, FilenameRenderer.withPerson(base, null, PersonPlacement.END))
     }
 
-    @Test fun `meno za titulom nezoberie slova navyse`() {
-        val raw = "Ing. Jozef Novák je ďalej zodpovedný"
-        val e = EntityExtractor().extract(TextNormalizer.normalize(raw), raw)
-        assertEquals(listOf("Jozef Novák"), e.personNames)
-    }
-
-    @Test fun `nazov firmy sa orezi za ico aj s velkymi pismenami`() {
-        val raw = "Dodávateľ: ACME s.r.o.  IČO: 12 345 678"
-        val e = EntityExtractor().extract(TextNormalizer.normalize(raw), raw)
-        assertEquals("ACME s.r.o.", e.issuerName)
+    @Test fun `cesta neopakuje nazov rodica - ziadny Inbox v Inboxe`() {
+        assertEquals(listOf("Financie"), FolderNames.relativeSegments("Dokumenty", listOf("Dokumenty", "Financie")))
+        assertEquals(listOf("Faktury"), FolderNames.relativeSegments("Inbox", listOf("Inbox", "Inbox", "Faktury")))
+        assertEquals(listOf("Faktury"), FolderNames.relativeSegments("Dokumenty", listOf("01_Dokumenty", "Faktury", "faktury")))
+        assertEquals(listOf("Dokumenty", "Financie"), FolderNames.relativeSegments("Archív", listOf("Dokumenty", "Financie")))
     }
 
     private fun assertThrows(block: () -> Unit) {

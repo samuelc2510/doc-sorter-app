@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.DocSorter" parent="@android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">#F7F6F2</item>
-        <item name="android:colorPrimary">#1E5B53</item>
-        <item name="android:colorAccent">#1E5B53</item>
+        <item name="android:windowBackground">#FFF8F1</item>
+        <item name="android:colorPrimary">#E65100</item>
+        <item name="android:colorAccent">#E65100</item>
     </style>
 </resources>

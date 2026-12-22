@@ -18,7 +18,7 @@ object RulesValidator {
     fun parse(raw: String): RulesConfig {
         if (raw.length > MAX_JSON_BYTES) throw RulesValidationException("JSON je príliš veľký")
         val config = try {
-            json.decodeFromString(RulesConfig.serializer(), raw)
+            json.decodeFromString<RulesConfig>(raw)
         } catch (e: IllegalArgumentException) { // vrátane SerializationException
             throw RulesValidationException("Neplatný JSON: ${e.message?.lineSequence()?.firstOrNull()}")
         }

@@ -9,7 +9,7 @@ import sk.docsorter.domain.LinkKey
 @Serializable
 data class StoredKey(val type: String, val value: String)
 
-/** Záznam o presunutom dokumente (audit log + väzbové kľúče). Ukladá sa len lokálne a šifrovane. */
+/** Záznam o presunutom dokumente (audit log + väzbové kľúče). Ukladá sa len lokálne. */
 @Serializable
 data class IndexEntry(
     val path: String,
@@ -24,19 +24,15 @@ data class IndexEntry(
 class IndexStore(private val file: File) {
     private val json = Json { ignoreUnknownKeys = true }
     private val entries: MutableList<IndexEntry> = runCatching {
-        val raw = LocalVaultCrypto.readDecryptedText(file)
-        if (!raw.isNullOrBlank()) {
-            json.decodeFromString(ListSerializer(IndexEntry.serializer()), raw)
-        } else {
-            emptyList()
-        }
+        if (file.exists()) json.decodeFromString(ListSerializer(IndexEntry.serializer()), file.readText()) else emptyList()
     }.getOrDefault(emptyList()).toMutableList()
 
     @Synchronized
     fun add(entry: IndexEntry) {
         entries.add(entry)
-        val encoded = json.encodeToString(ListSerializer(IndexEntry.serializer()), entries.toList())
-        LocalVaultCrypto.writeEncryptedText(file, encoded)
+        val tmp = File(file.parentFile, file.name + ".tmp")
+        tmp.writeText(json.encodeToString(ListSerializer(IndexEntry.serializer()), entries.toList()))
+        if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
     }
 
     @Synchronized

@@ -5,9 +5,11 @@ import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,6 +17,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -26,7 +30,8 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -42,14 +47,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.text.DateFormat
 import java.util.Date
@@ -57,8 +65,6 @@ import java.util.Locale
 import kotlinx.coroutines.delay
 import sk.docsorter.data.DocEntry
 import sk.docsorter.domain.FolderNames
-
-private const val INDENT_DP = 18
 
 /** Jeden riadok stromu: priečinok/súbor, alebo zástupný riadok ("Načítavam…", "Prázdny priečinok"). */
 private data class TreeRow(val key: String, val entry: DocEntry?, val depth: Int, val loading: Boolean = false)
@@ -92,6 +98,8 @@ fun FilesScreen(
     onSetup: () -> Unit,
     focusSearch: Boolean,
     onFocusHandled: () -> Unit,
+    updateBadge: Boolean,
+    onSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val files by vm.files.collectAsStateWithLifecycle()
@@ -101,6 +109,7 @@ fun FilesScreen(
     val listState = rememberLazyListState()
     val rows = remember(files.children, files.expanded, files.loadingIds, files.rootId) { flattenTree(files) }
     var scrolledFor by remember { mutableStateOf<String?>(null) }
+    val seen = remember { mutableSetOf<Any>() }
 
     LaunchedEffect(files.query) { if (files.query.isEmpty()) text = "" }
     LaunchedEffect(focusSearch) {
@@ -110,15 +119,15 @@ fun FilesScreen(
             onFocusHandled()
         }
     }
-    // Položky pred riadkami stromu: pole hľadania, prípadná chyba a nadpis stromu.
-    val itemsBeforeRows = 2 + (if (files.error != null) 1 else 0)
+    // po "Zobraziť v strome" doskroluj na vybranú položku
+    val headerItems = 2 + (if (files.error != null) 1 else 0)
     LaunchedEffect(files.revealId, rows) {
         val id = files.revealId
         if (id != null && scrolledFor != id) {
             val idx = rows.indexOfFirst { it.key == id }
             if (idx >= 0) {
                 scrolledFor = id
-                listState.animateScrollToItem(idx + itemsBeforeRows)
+                listState.animateScrollToItem(idx + headerItems)
                 vm.consumeReveal()
             }
         }
@@ -126,38 +135,37 @@ fun FilesScreen(
 
     BackHandler(enabled = files.query.isNotEmpty()) { vm.clearSearch() }
 
-    if (!hasRoot) {
-        Column(
-            modifier.fillMaxSize().padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text("Najprv vyber cieľový priečinok", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "V záložke Súbory uvidíš všetko, čo sa do neho uložilo.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Button(onClick = onSetup, shape = RoundedCornerShape(10.dp)) { Text("Vybrať priečinok") }
-        }
-        return
-    }
-
     LazyColumn(
         state = listState,
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
+        contentPadding = PaddingValues(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        item(key = "search") {
+        item { FilesHeader(updateBadge, onSettings) }
+
+        if (!hasRoot) {
+            item {
+                Column(
+                    Modifier.fillMaxWidth().padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    FolderIllustration(Modifier.size(width = 240.dp, height = 150.dp))
+                    Text("Najprv vyber cieľový priečinok", fontWeight = FontWeight.Bold)
+                    Button(onClick = onSetup) { Text("Vybrať priečinok") }
+                }
+            }
+            return@LazyColumn
+        }
+
+        item {
             OutlinedTextField(
                 value = text,
                 onValueChange = { text = it; vm.setQuery(it) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
-                    .focusRequester(focusRequester),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).focusRequester(focusRequester),
                 singleLine = true,
-                shape = RoundedCornerShape(10.dp),
-                placeholder = { Text("Názov, IČO, číslo zmluvy…") },
+                shape = RoundedCornerShape(16.dp),
+                placeholder = { Text("Hľadať v dokumentoch: názov, IČO, číslo zmluvy…") },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 trailingIcon = if (text.isNotEmpty()) {
                     {
@@ -170,43 +178,29 @@ fun FilesScreen(
         }
 
         files.error?.let { err ->
-            item(key = "error") {
-                Text(
-                    err,
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                )
-            }
+            item { Text(err, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp)) }
         }
 
         if (files.query.isBlank()) {
-            item(key = "tree-head") {
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "STROM PRIEČINKOV",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
+            item {
+                Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("🌳 Strom priečinkov", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                     TextButton(onClick = vm::collapseAll) { Text("Zbaliť všetko") }
                     IconButton(onClick = vm::loadFiles) { Icon(Icons.Filled.Refresh, contentDescription = "Obnoviť") }
                 }
             }
             items(rows, key = { it.key }) { row ->
+                AppearAnimated(row.key, seen) {
                 val e = row.entry
                 if (e == null) {
                     Text(
                         if (row.loading) "Načítavam…" else "Prázdny priečinok",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = (48 + row.depth * INDENT_DP).dp, top = 6.dp, bottom = 6.dp),
+                        modifier = Modifier.padding(start = (36 + row.depth * 16).dp, top = 2.dp, bottom = 2.dp),
                     )
                 } else {
-                    EntryRow(
+                    EntryCard(
                         e = e,
                         depth = row.depth,
                         expanded = if (e.isDirectory) e.documentId in files.expanded else null,
@@ -219,33 +213,24 @@ fun FilesScreen(
                         onPathClick = null,
                     )
                 }
+                }
             }
         } else {
-            item(key = "results-head") {
+            item {
                 Text(
-                    "VÝSLEDKY V CELOM ÚLOŽISKU",
-                    style = MaterialTheme.typography.labelSmall,
+                    "Výsledky hľadania vo všetkých dokumentoch",
+                    style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    modifier = Modifier.padding(horizontal = 20.dp),
                 )
             }
-            if (files.searching) {
-                item(key = "searching") { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) }
-            }
+            if (files.searching) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) }
             if (!files.searching && files.results.isEmpty() && files.error == null) {
-                item(key = "nothing") {
-                    Text(
-                        "Nič som nenašiel.",
-                        textAlign = TextAlign.Center,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.fillMaxWidth().padding(32.dp),
-                    )
-                }
+                item { Hint("🔍", "Nič som nenašiel") }
             }
             items(files.results, key = { it.entry.documentId }) { hit ->
                 val e = hit.entry
-                EntryRow(
+                EntryCard(
                     e = e,
                     depth = 0,
                     expanded = null,
@@ -259,22 +244,42 @@ fun FilesScreen(
                 )
             }
             files.searchNote?.let { note ->
-                item(key = "search-note") {
-                    Text(
-                        note,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    )
-                }
+                item { Text(note, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 20.dp)) }
             }
         }
     }
 }
 
-/** Riadok priečinka/súboru. [expanded] != null znamená priečinok so šípkou rozbalenia. */
 @Composable
-private fun EntryRow(
+private fun FilesHeader(updateBadge: Boolean, onSettings: () -> Unit) {
+    BrandHeaderBox {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            AppLogo(Modifier.size(48.dp).floating(3.dp, 2600))
+            Column(Modifier.weight(1f)) {
+                Text("Moje dokumenty", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "Rozbaľuj priečinky, otváraj a hľadaj dokumenty",
+                    color = Color.White.copy(alpha = 0.85f),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            SettingsButton(badge = updateBadge, onClick = onSettings)
+        }
+    }
+}
+
+@Composable
+private fun Hint(emoji: String, text: String) {
+    Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(emoji, fontSize = 40.sp)
+        Spacer(Modifier.size(8.dp))
+        Text(text, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Karta priečinka/súboru. [expanded] != null znamená priečinok so šípkou ▸/▾. */
+@Composable
+private fun EntryCard(
     e: DocEntry,
     depth: Int,
     expanded: Boolean?,
@@ -286,76 +291,69 @@ private fun EntryRow(
     onShare: () -> Unit,
     onPathClick: (() -> Unit)?,
 ) {
-    val scheme = MaterialTheme.colorScheme
-    val startPad = (16 + depth * INDENT_DP).dp
-    Column {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .background(if (highlighted) scheme.primaryContainer else Color.Transparent)
-                .clickable(onClick = onClick)
-                .padding(start = startPad, end = 4.dp, top = 10.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (expanded != null) ChevronGlyph(expanded, scheme.onSurfaceVariant) else Spacer(Modifier.width(16.dp))
-            if (e.isDirectory) FolderGlyph(scheme.primary, open = expanded == true) else PageGlyph(scheme.onSurfaceVariant)
+    val (emoji, color) = when {
+        e.isDirectory -> (if (expanded == true) "📂" else "📁") to Color(0xFFEF6C00)
+        e.mime == "application/pdf" -> "📕" to Color(0xFFD32F2F)
+        e.mime.startsWith("image/") -> "🖼️" to Color(0xFF00897B)
+        else -> "📎" to Color(0xFF8D6E63)
+    }
+    val container = if (highlighted) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
+    Card(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = (16 + depth * 16).dp, end = 16.dp)
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = container),
+        elevation = CardDefaults.cardElevation(1.dp),
+    ) {
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (expanded != null) {
+                val angle by animateFloatAsState(if (expanded) 90f else 0f, label = "arrow")
+                Text("▸", fontSize = 18.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.width(14.dp).rotate(angle))
+            }
+            Box(
+                Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(color.copy(alpha = 0.15f)),
+                contentAlignment = Alignment.Center,
+            ) { Text(emoji, fontSize = 20.sp) }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     if (e.isDirectory) FolderNames.clean(e.name) else e.name,
-                    style = if (e.isDirectory) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.titleSmall,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 val sub = if (e.isDirectory) {
-                    childCount?.let { "$it ${itemsWord(it)}" } ?: ""
+                    childCount?.let { "$it položiek" } ?: "Priečinok"
                 } else {
                     listOfNotNull(
-                        kindLabel(e.mime),
                         formatSize(e.size).ifEmpty { null },
                         if (e.modified > 0) DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(e.modified)) else null,
                     ).joinToString(" · ")
                 }
                 if (sub.isNotEmpty()) {
-                    Text(sub, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                    Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (showPath && e.parentPath.isNotEmpty()) {
                     val shown = e.parentPath.split('/').joinToString(" › ") { FolderNames.clean(it) }
                     Text(
-                        shown,
+                        "📁 $shown  ·  zobraziť v strome",
                         style = MaterialTheme.typography.bodySmall,
-                        color = scheme.primary,
+                        color = MaterialTheme.colorScheme.primary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = if (onPathClick != null) Modifier.clickable(onClick = onPathClick) else Modifier,
                     )
                 }
                 note?.let {
-                    Text(
-                        it,
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        color = scheme.onSurfaceVariant,
-                    )
+                    Text("🔎 $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             if (!e.isDirectory) {
                 IconButton(onClick = onShare) { Icon(Icons.Filled.Share, contentDescription = "Zdieľať") }
             }
         }
-        HorizontalDivider(Modifier.padding(start = startPad), color = scheme.outlineVariant.copy(alpha = 0.6f))
     }
-}
-
-private fun itemsWord(n: Int) = when {
-    n == 1 -> "položka"
-    n in 2..4 -> "položky"
-    else -> "položiek"
-}
-
-private fun kindLabel(mime: String): String? = when {
-    mime == "application/pdf" -> "PDF"
-    mime.startsWith("image/") -> "Obrázok"
-    else -> null
 }
 
 private fun formatSize(b: Long): String = when {

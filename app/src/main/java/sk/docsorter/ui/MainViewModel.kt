@@ -40,7 +40,6 @@ import sk.docsorter.domain.ClassificationStatus
 import sk.docsorter.domain.FilenameRenderer
 import sk.docsorter.domain.LinkKey
 import sk.docsorter.domain.Person
-import sk.docsorter.domain.PersonMatcher
 import sk.docsorter.domain.PersonPlacement
 import sk.docsorter.domain.RuleEngine
 import sk.docsorter.domain.TextNormalizer
@@ -58,10 +57,10 @@ data class Proposal(
     val folder: String,
     val newName: String,
     val keys: List<LinkKey>,
-    val person: String? = null,
-    val issuer: String? = null,
-    val subject: String? = null,
     val related: List<String>,
+    /** Priečinok bez osoby (z neho sa po zmene osoby znova skladá cesta). */
+    val baseFolder: String = "",
+    val person: String? = null,
 )
 
 data class UiState(
@@ -71,10 +70,10 @@ data class UiState(
     val processing: Int = 0,
     val proposals: List<Proposal> = emptyList(),
     val deleteOriginal: Boolean = true,
-    val people: List<Person> = emptyList(),
-    val personPlacement: PersonPlacement = PersonPlacement.END,
     val showWelcome: Boolean = false,
     val appVersion: String = "",
+    val people: List<Person> = emptyList(),
+    val personPlacement: PersonPlacement = PersonPlacement.END,
     val update: UpdateInfo? = null,
     val checkingUpdate: Boolean = false,
     val updateMessage: String? = null,
@@ -101,10 +100,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val folders = FolderStore(ctx)
     private val mover = DocumentMover(ctx)
     private val incoming = IncomingStore(ctx)
-    private val extractor = TextExtractor()
-    // dešifrovanie cez Keystore netreba robiť na hlavnom vlákne pri štarte
-    private val index by lazy { IndexStore(File(ctx.filesDir, "index.json")) }
     private val peopleStore = PeopleStore(ctx)
+    private val extractor = TextExtractor()
+    private val index = IndexStore(File(ctx.filesDir, "index.json"))
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
@@ -123,13 +121,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         UiState(
             rootName = rootDoc()?.name,
             deleteOriginal = folders.deleteOriginal,
-            people = peopleStore.people,
-            personPlacement = peopleStore.placement,
             showWelcome = !folders.onboardingDone,
             appVersion = updater.currentVersion(),
+            people = peopleStore.people,
+            personPlacement = peopleStore.placement,
         ),
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
+
+    init {
+        incoming.clearStale()
+        checkUpdate(silent = true)
+        syncRules() // pravidlá sa pri každom štarte kontrolujú na GitHube (ETag = lacné)
+    }
 
     private fun rootDoc(): DocumentFile? =
         folders.rootUri?.takeIf { folders.hasPermission(it) }?.let(mover::root)
@@ -141,7 +145,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         folders.rootUri = uri
         _state.update { it.copy(rootName = rootDoc()?.name) }
         searchJob?.cancel()
-        listJob?.cancel()
         _files.value = FilesState()
     }
 
@@ -183,16 +186,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setDeleteOriginal(value: Boolean) {
         folders.deleteOriginal = value
         _state.update { it.copy(deleteOriginal = value) }
-    }
-
-    fun setPeople(list: List<Person>) {
-        peopleStore.people = list
-        _state.update { it.copy(people = list) }
-    }
-
-    fun setPersonPlacement(placement: PersonPlacement) {
-        peopleStore.placement = placement
-        _state.update { it.copy(personPlacement = placement) }
     }
 
     fun syncRules() {
@@ -249,19 +242,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun buildProposal(eng: RuleEngine, doc: IncomingDoc): Proposal {
         val name = doc.displayName
         val text = extractor.extract(doc.file, doc.mime)
-        val r = eng.classify(text)
-        val matchedPerson = PersonMatcher.find(TextNormalizer.normalize(text), _state.value.people)?.display
-            ?: r.entities.personNames.firstOrNull()
-        val rc = FilenameRenderer.context(r.entities, name, docSubtype = r.matchedKeywords.firstOrNull())
+        val r = eng.classify(text, peopleStore.people)
+        val rc = FilenameRenderer.context(
+            r.entities, name, docSubtype = r.matchedKeywords.firstOrNull(), person = r.person?.display,
+        )
+        val baseFolder = FilenameRenderer.renderFolder(r.targetFolderTemplate, rc).ifEmpty { "Nezaradene" }
         val ext = doc.extension
         val keepName = if (name.contains('.')) name else "$name.$ext"
-        val baseFolder = FilenameRenderer.renderFolder(r.targetFolderTemplate, rc).ifEmpty { "00_Nezaradene" }
-        val personSeg = matchedPerson?.let { FilenameRenderer.sanitize(it).replace('_', ' ') }
-        val finalFolder = when (_state.value.personPlacement) {
-            PersonPlacement.OFF -> baseFolder
-            PersonPlacement.END -> if (personSeg != null) "$baseFolder/$personSeg" else baseFolder
-            PersonPlacement.TOP -> if (personSeg != null) "$personSeg/$baseFolder" else baseFolder
-        }
         return Proposal(
             id = UUID.randomUUID().toString(),
             name = name,
@@ -269,14 +256,71 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             reason = r.reviewReason,
             category = listOfNotNull(r.category, r.subcategory).joinToString(" / ").ifEmpty { null },
             ruleId = r.rule?.id,
-            folder = finalFolder,
+            folder = FilenameRenderer.withPerson(baseFolder, r.person?.display, peopleStore.placement),
             newName = r.filenameTemplate?.let { FilenameRenderer.renderFileName(it, rc, ext) } ?: keepName,
             keys = r.linkKeys,
-            person = matchedPerson,
-            issuer = r.entities.issuerName,
-            subject = r.entities.subject,
             related = index.findRelated(r.linkKeys).map { it.path },
+            baseFolder = baseFolder,
+            person = r.person?.display,
         )
+    }
+
+    // ---------- Osoby ----------
+    fun addPerson(first: String, last: String) {
+        val p = Person(first.trim(), last.trim())
+        if (p.first.isEmpty() || p.last.isEmpty()) return
+        val list = (_state.value.people + p).distinctBy { it.display.lowercase() }
+        peopleStore.people = list
+        _state.update { it.copy(people = list) }
+    }
+
+    fun removePerson(index: Int) {
+        val list = _state.value.people.toMutableList().also { if (index in it.indices) it.removeAt(index) }
+        peopleStore.people = list
+        _state.update { it.copy(people = list) }
+    }
+
+    fun setPlacement(placement: PersonPlacement) {
+        peopleStore.placement = placement
+        _state.update { s ->
+            s.copy(
+                personPlacement = placement,
+                proposals = s.proposals.map { p ->
+                    if (p.baseFolder.isEmpty()) p else p.copy(folder = FilenameRenderer.withPerson(p.baseFolder, p.person, placement))
+                },
+            )
+        }
+    }
+
+    /** Ručné priradenie (alebo zrušenie) osoby k čakajúcemu dokumentu. */
+    fun assignPerson(id: String, person: String?) {
+        val placement = peopleStore.placement
+        _state.update { s ->
+            s.copy(
+                proposals = s.proposals.map { p ->
+                    if (p.id == id) {
+                        p.copy(person = person, folder = FilenameRenderer.withPerson(p.baseFolder.ifEmpty { p.folder }, person, placement))
+                    } else p
+                },
+            )
+        }
+    }
+
+    fun cleanEmptyFolders() {
+        val tree = treeUri() ?: run { post("Najprv vyber cieľový priečinok"); return }
+        viewModelScope.launch {
+            val r = withContext(Dispatchers.IO) {
+                runCatching { browser.deleteEmptyFolders(tree, browser.rootDocumentId(tree)) }
+            }
+            post(
+                r.fold(
+                    onSuccess = { if (it == 0) "Nenašiel som žiadne prázdne priečinky" else "Odstránených prázdnych priečinkov: $it" },
+                    onFailure = { "Čistenie zlyhalo: ${it.message}" },
+                ),
+            )
+            _files.update { it.copy(children = emptyMap(), expanded = emptySet()) }
+            loadFiles()
+        }
     }
 
     fun skip(id: String) {
@@ -285,14 +329,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun edit(id: String, folder: String, newName: String) {
-        val cleanFolder = FilenameRenderer.renderFolder(folder, emptyMap()).ifEmpty { "00_Nezaradene" }
+        val cleanFolder = FilenameRenderer.renderFolder(folder, emptyMap()).ifEmpty { "Nezaradene" }
         val cleanName = FilenameRenderer.sanitize(newName)
         if (cleanName.isEmpty()) return
         _state.update { s ->
             s.copy(
                 proposals = s.proposals.map {
                     if (it.id == id) {
-                        it.copy(folder = cleanFolder, newName = cleanName, status = ClassificationStatus.CLASSIFIED, reason = null)
+                        it.copy(
+                            folder = cleanFolder, baseFolder = cleanFolder, person = null, newName = cleanName,
+                            status = ClassificationStatus.CLASSIFIED, reason = null,
+                        )
                     } else it
                 },
             )
@@ -408,15 +455,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun collapseAll() = _files.update { it.copy(expanded = emptySet(), highlightId = null) }
 
-    fun cleanEmptyFolders() {
-        val tree = treeUri() ?: return
-        viewModelScope.launch {
-            val count = withContext(Dispatchers.IO) { browser.deleteEmptyFolders(tree, browser.rootDocumentId(tree)) }
-            post("Zmazaných prázdnych priečinkov: $count")
-            loadFiles()
-        }
-    }
-
     fun consumeReveal() = _files.update { it.copy(revealId = null) }
 
     /** Zobrazí súbor/priečinok z výsledkov hľadania v strome (rozbalí cestu k nemu). */
@@ -487,11 +525,5 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
         }
-    }
-
-    init {
-        incoming.clearStale()
-        checkUpdate(silent = true)
-        syncRules() // pravidlá sa pri každom štarte kontrolujú na GitHube (ETag = lacné)
     }
 }
